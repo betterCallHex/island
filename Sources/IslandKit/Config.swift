@@ -1,0 +1,43 @@
+import Foundation
+
+struct Config: Codable, Equatable {
+    var expandedWidth: CGFloat = 400
+    var notchRadius: CGFloat = 9
+    var compactRadius: CGFloat = 13
+    var expandedRadius: CGFloat = 30
+    var expandResponse = 0.42
+    var expandDamping = 0.74
+    var collapseResponse = 0.36
+    var collapseDamping = 0.9
+    var hoverToExpand = true
+    var hoverDelay = 0.1
+    var alertDuration = 3.0
+    var haptics = true
+    var pillWidth: CGFloat = 120
+    var pillHeight: CGFloat = 32
+    var pillTopInset: CGFloat = 6
+
+    static func load(from url: URL) throws -> Config {
+        guard let overrides = try? Data(contentsOf: url) else { return Config() }
+        return try decode(overrides)
+    }
+
+    static func decode(_ overrides: Data) throws -> Config {
+        let defaults = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Config())) as? [String: Any] ?? [:]
+        guard let user = try JSONSerialization.jsonObject(with: overrides) as? [String: Any] else {
+            throw ConfigError.notAnObject
+        }
+        let merged = defaults.merging(user) { _, override in override }
+        return try JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: merged))
+    }
+}
+
+enum ConfigError: Error {
+    case notAnObject
+}
+
+enum Paths {
+    static let directory = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".config/island")
+    static let socket = directory.appending(path: "island.sock")
+    static let config = directory.appending(path: "config.json")
+}
