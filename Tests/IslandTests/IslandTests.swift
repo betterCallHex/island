@@ -102,7 +102,7 @@ struct ClientTests {
 }
 
 struct LayoutTests {
-    let hardware = Layout(notch: Notch(width: 179, height: 32, isHardware: true), config: Config())
+    let hardware = Layout(notch: Notch(width: 179, height: 32, isHardware: true, menuBarHeight: 32), config: Config())
     let pill = Layout(notch: Notch(width: 120, height: 32, isHardware: false), config: Config())
 
     @Test func idleIslandIsExactlyTheHardwareNotch() {
@@ -125,6 +125,15 @@ struct LayoutTests {
         #expect(pill.topInset == 6)
         #expect(pill.cornerRadius(for: .compact) == 16)
         #expect(pill.cornerRadius(for: .expanded) == Config().expandedRadius)
+    }
+
+    @Test func menuBarBesideTheNotchYieldsWhileTheNotchItselfExpands() {
+        let center: CGFloat = 735
+        #expect(hardware.hoverZone(at: CGPoint(x: 735, y: 10), centerX: center) == .handle)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 89, y: 10), centerX: center) == .handle)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 10), centerX: center) == .menuBar)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 + 140, y: 31), centerX: center) == .menuBar)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 60), centerX: center) == .body)
     }
 
     @Test func activeScreenIsTheOneHoldingMostOfTheFrontWindow() {

@@ -8,23 +8,34 @@ enum Presentation: Int, Comparable {
     }
 }
 
+enum HoverZone {
+    case handle, menuBar, body
+}
+
 struct Notch: Equatable {
     var width: CGFloat
     var height: CGFloat
     var isHardware: Bool
+    var menuBarHeight: CGFloat = 0
 }
 
 extension Notch {
     @MainActor
     init(screen: NSScreen, config: Config) {
         guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
-            self.init(width: config.pillWidth, height: config.pillHeight, isHardware: false)
+            self.init(
+                width: config.pillWidth,
+                height: config.pillHeight,
+                isHardware: false,
+                menuBarHeight: NSStatusBar.system.thickness
+            )
             return
         }
         self.init(
             width: screen.frame.width - left.width - right.width,
             height: screen.safeAreaInsets.top,
-            isHardware: true
+            isHardware: true,
+            menuBarHeight: screen.safeAreaInsets.top
         )
     }
 }
@@ -55,6 +66,11 @@ struct Layout: Equatable {
         case .expanded:
             CGSize(width: max(config.expandedWidth, notch.width + 2 * slot), height: expandedHeight)
         }
+    }
+
+    func hoverZone(at point: CGPoint, centerX: CGFloat) -> HoverZone {
+        guard point.y < notch.menuBarHeight else { return .body }
+        return abs(point.x - centerX) <= notch.width / 2 ? .handle : .menuBar
     }
 
     func cornerRadius(for presentation: Presentation) -> CGFloat {

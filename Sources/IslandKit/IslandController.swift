@@ -15,6 +15,7 @@ final class IslandController {
     private var pendingHover: DispatchWorkItem?
     private var alertEnd: DispatchWorkItem?
     private var isHovering = false
+    private var isYielding = false
     private var isAlerting = false
     private var isPinned = false
     private var shown = Presentation.idle
@@ -23,8 +24,8 @@ final class IslandController {
         config = (try? Config.load(from: Paths.config)) ?? Config()
         layout = Layout(notch: Notch(width: 0, height: 0, isHardware: false), config: config)
         panel.contentView = view
-        view.onHover = { [weak self] inside in self?.hoverChanged(inside) }
-        view.onClick = { [weak self] target in self?.clicked(target) }
+        view.onHover = { [weak self] zone in self?.hoverChanged(zone) }
+        view.onClick = { [weak self] in self?.clicked() }
         nowPlaying = NowPlaying { [weak self] activity in self?.nowPlayingChanged(activity) }
     }
 
@@ -173,7 +174,7 @@ final class IslandController {
     }
 
     private var presentation: Presentation {
-        guard store.primary != nil else { return .idle }
+        guard store.primary != nil, !isYielding else { return .idle }
         return isHovering || isAlerting || isPinned ? .expanded : .compact
     }
 
@@ -182,7 +183,7 @@ final class IslandController {
         if next == .expanded, shown != .expanded, isHovering, config.haptics {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        let motion = Motion.between(shown, next, config: config)
+        let motion = isYielding ? Motion.yield : Motion.between(shown, next, config: config)
         shown = next
         view.render(
             IslandState(
@@ -212,23 +213,25 @@ final class IslandController {
         render()
     }
 
-    private func hoverChanged(_ inside: Bool) {
+    private func hoverChanged(_ zone: HoverZone?) {
         pendingHover?.cancel()
-        guard inside else {
+        isYielding = zone == .menuBar
+        switch zone {
+        case .handle where config.hoverToExpand && store.primary != nil && !isHovering:
+            pendingHover = schedule(after: config.hoverDelay) { [weak self] in
+                self?.isHovering = true
+                self?.render()
+            }
+        case .menuBar, nil:
             isHovering = false
-            render()
-            return
+        case .handle, .body:
+            break
         }
-        guard config.hoverToExpand, store.primary != nil else { return }
-        pendingHover = schedule(after: config.hoverDelay) { [weak self] in
-            self?.isHovering = true
-            self?.render()
-        }
+        render()
     }
 
-    private func clicked(_ target: IslandView.Target) {
-        let activity = target == .bubble ? store.secondary : store.primary
-        guard let destination = activity?.open?.nonEmpty else {
+    private func clicked() {
+        guard let destination = store.primary?.open?.nonEmpty else {
             isPinned.toggle()
             render()
             return

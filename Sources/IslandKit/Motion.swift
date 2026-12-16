@@ -25,6 +25,12 @@ struct Motion {
         effects: false
     )
 
+    static let yield = Motion(
+        shape: Spring(response: 0.2, damping: 1),
+        fade: Spring(response: 0.12, damping: 1),
+        effects: false
+    )
+
     @MainActor
     static func between(_ from: Presentation, _ to: Presentation, config: Config) -> Motion {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return .reduced }

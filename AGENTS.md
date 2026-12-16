@@ -8,7 +8,7 @@
 - `IslandView.swift`: the layer tree. `body` is the black shape, `leftEar`/`rightEar` are the concave flares joining the screen edge, `bubble` is the minimal presentation, and two content groups crossfade with blur.
 - `Content.swift`: the compact and expanded layouts.
 - `Motion.swift`: springs in Apple's response/damping terms, plus the layer helpers that animate with them.
-- `IslandController.swift`: state (hover, alert, pin, ttl, owner process exit, active screen) and command handling.
+- `IslandController.swift`: state (hover zone, menu bar yield, alert, pin, ttl, owner process exit, active screen) and command handling.
 - `SocketServer.swift`, `UnixSocket.swift`, `Client.swift`: newline-delimited JSON over `~/.config/island/island.sock`.
 - `ClaudeHook.swift`: `island claude`, which turns a Claude Code hook payload into one socket command.
 - `NowPlaying.swift`: the Music and Spotify provider, fed by their distributed notifications.

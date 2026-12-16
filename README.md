@@ -35,7 +35,7 @@ The presentations follow iOS Live Activities:
 - **Minimal**: a second activity splits off as a detached bubble.
 - **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`.
 
-An alert brings its activity to the front, so the island expands on the activity that needs you. The island follows the display of the frontmost window; on a display without a notch it floats as a capsule below the top edge. Like every notch app, the compact island and the bubble cover the menu bar items right beside the notch; `"showSecondary": false` keeps the bubble away.
+An alert brings its activity to the front, so the island expands on the activity that needs you. The island follows the display of the frontmost window; on a display without a notch it floats as a capsule below the top edge. The island never blocks the menu bar: when the pointer reaches the menus or status items it covers, it pulls back into the notch and returns once the pointer leaves. Hovering the notch itself expands it. `"showSecondary": false` hides the bubble altogether.
 
 ## Now Playing
 
