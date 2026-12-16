@@ -45,6 +45,19 @@ struct ActivityStoreTests {
         #expect(store.activities.map(\.id) == ["call", "a", "b"])
     }
 
+    @Test func positionRunsWhilePlayingAndHoldsWhenPaused() {
+        var store = ActivityStore()
+        store.upsert(Activity(id: "song", wave: true, elapsed: 10, duration: 200), now: 100)
+        #expect(store.primary?.position(at: 105) == 15)
+        store.upsert(Activity(id: "song", wave: false), now: 107)
+        #expect(store.primary?.position(at: 150) == 17)
+        store.upsert(Activity(id: "song", wave: true), now: 150)
+        #expect(store.primary?.position(at: 153) == 20)
+        #expect(store.primary?.position(at: 1000) == 200)
+        store.upsert(Activity(id: "song", elapsed: 3), now: 1000)
+        #expect(store.primary?.position(at: 1001) == 4)
+    }
+
     @Test func dismissRemovesOnlyThatActivity() {
         var store = ActivityStore()
         store.upsert(Activity(id: "a"))
@@ -94,6 +107,10 @@ struct ClientTests {
         #expect(object["priority"] as? Int == 2)
         #expect(object["alert"] as? Bool == true)
         #expect(object["trailing"] as? String == "3:12")
+        let timeline = try #require(Client.command(from: ["show", "id=song", "elapsed=12.5", "duration=307"]))
+        let times = try #require(try JSONSerialization.jsonObject(with: timeline) as? [String: Any])
+        #expect(times["elapsed"] as? Double == 12.5)
+        #expect(times["duration"] as? Double == 307)
     }
 
     @Test func argumentWithoutEqualsSignIsRejected() {
@@ -309,6 +326,104 @@ struct NowPlayingTests {
         #expect(paused?.ttl == NowPlaying.pausedLinger)
         #expect(NowPlaying.activity(from: ["Player State": "Stopped", "Name": "Teardrop"], player: music) == nil)
         #expect(NowPlaying.activity(from: ["Player State": "Playing"], player: music) == nil)
+    }
+
+    @Test func notificationsCarryTheTimeline() throws {
+        let spotify = try #require(NowPlaying.activity(
+            from: ["Player State": "Playing", "Name": "Nights", "Duration": 307_000, "Playback Position": 12.5],
+            player: NowPlaying.players[1]
+        ))
+        #expect(spotify.duration == 307)
+        #expect(spotify.elapsed == 12.5)
+        let song = try #require(NowPlaying.activity(
+            from: ["Player State": "Playing", "Name": "Teardrop", "Total Time": 330_000],
+            player: music
+        ))
+        #expect(song.duration == 330)
+        #expect(song.elapsed == nil)
+    }
+
+    @Test func tracksAreKnownAcrossPlayAndPause() {
+        #expect(NowPlaying.track(from: ["Track ID": "spotify:track:1", "Name": "Nights"]) == "spotify:track:1")
+        #expect(NowPlaying.track(from: ["PersistentID": 42, "Name": "Teardrop"]) == "42")
+        #expect(NowPlaying.track(from: ["Name": "Teardrop", "Artist": "Massive Attack"]) == "Teardrop\u{1F}Massive Attack")
+        #expect(NowPlaying.track(from: [:]) == nil)
+    }
+
+    @Test func playerIsAskedOnlyForWhatItsNotificationLacks() throws {
+        #expect(NowPlaying.query(player: music, artPath: nil, position: false) == nil)
+        let musicQuery = try #require(NowPlaying.query(player: music, artPath: "/tmp/a.art", position: true))
+        #expect(musicQuery.contains("player position"))
+        #expect(musicQuery.contains("raw data of artwork 1 of current track"))
+        #expect(musicQuery.contains(#"POSIX file "/tmp/a.art""#))
+        let spotifyQuery = try #require(NowPlaying.query(player: NowPlaying.players[1], artPath: "/tmp/a.art", position: false))
+        #expect(spotifyQuery.contains("artwork url of current track"))
+        #expect(!spotifyQuery.contains("player position"))
+        #expect(!spotifyQuery.contains("open for access"))
+    }
+
+    @Test func repliesReadInAnyLocale() {
+        let music = NowPlaying.answer("12.5|written")
+        #expect(music.position == 12.5)
+        #expect(music.wroteArt)
+        #expect(NowPlaying.answer("12,5|").position == 12.5)
+        let spotify = NowPlaying.answer("|https://i.scdn.co/image/ab67")
+        #expect(spotify.position == nil)
+        #expect(spotify.artURL?.host == "i.scdn.co")
+        #expect(NowPlaying.answer("|http://example.com/a").artURL == nil)
+        #expect(NowPlaying.answer("").position == nil)
+    }
+}
+
+struct ClockFaceTests {
+    @Test func timesReadLikeTheIOSScrubber() throws {
+        let elapsed = try #require(ClockFace(duration: 287, countsDown: false))
+        #expect(elapsed.slots == 1)
+        #expect(elapsed.text(value: 20) == "0:20")
+        let remaining = try #require(ClockFace(duration: 287, countsDown: true))
+        #expect(remaining.text(value: 267) == "−4:27")
+        let long = try #require(ClockFace(duration: 4583, countsDown: false))
+        #expect(long.slots == 2)
+        #expect(long.text(value: 305) == "5:05")
+        #expect(long.text(value: 3055) == "50:55")
+        #expect(ClockFace(duration: 7200, countsDown: false) == nil)
+    }
+
+    /// Every digit's loop, started from any reading, shows what the clock reads at every later
+    /// moment, counting up and down.
+    @Test func everyDigitLoopKeepsTime() throws {
+        var mismatches: [String] = []
+        for countsDown in [false, true] {
+            let face = try #require(ClockFace(duration: 3000, countsDown: countsDown))
+            for start in [0.3, 7.3, 59.3, 600.3, 1234.3, 2999.3] {
+                for later in stride(from: 0.0, through: 1200, by: 3.5) {
+                    let value = countsDown ? start - later : start + later
+                    guard value > 0, value < 3000 else { continue }
+                    for index in face.places.indices {
+                        let cycle = face.cycle(index, value: start)
+                        let step = cycle.period / Double(cycle.glyphs.count)
+                        let local = (later + cycle.offset).truncatingRemainder(dividingBy: cycle.period)
+                        if cycle.glyphs[Int(local / step)] != face.glyph(index, value: value) {
+                            mismatches.append("\(countsDown) \(start)+\(later) digit \(index)")
+                        }
+                    }
+                }
+            }
+        }
+        #expect(mismatches.isEmpty, "\(mismatches.prefix(5))")
+    }
+
+    @Test func aBlankLeadingDigitComesAndGoesOnTime() throws {
+        let elapsed = try #require(ClockFace(duration: 900, countsDown: false))
+        #expect(elapsed.blanks(value: 590) == 1)
+        #expect(elapsed.blanks(value: 610) == 0)
+        #expect(elapsed.blanksChange(value: 590, end: 900) == 10)
+        #expect(elapsed.blanksChange(value: 610, end: 900) == nil)
+        let remaining = try #require(ClockFace(duration: 900, countsDown: true))
+        let change = try #require(remaining.blanksChange(value: 610, end: 0))
+        #expect(abs(change - 10) < 0.01)
+        #expect(remaining.blanksChange(value: 590, end: 0) == nil)
+        #expect(ClockFace(duration: 300, countsDown: false)?.blanksChange(value: 10, end: 300) == nil)
     }
 }
 

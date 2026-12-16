@@ -63,17 +63,20 @@ enum MediaControl: CaseIterable {
     case previous, playPause, next
 }
 
-/// The expanded presentation, laid out like the iOS Music Live Activity: art or icon on the
+/// The expanded presentation, laid out like the iOS 26 Now Playing island: art or icon on the
 /// leading side, vertically centered with the title and subtitle that start just under the
-/// camera, the trailing value, waveform or spinner on the title's right, and one row below for
-/// the progress bar or the transport controls.
+/// camera, the trailing value, waveform or spinner on the title's right, then a scrubber with the
+/// elapsed and remaining times when the activity has a timeline, and the transport controls (or
+/// a progress bar) in the last row.
 @MainActor
 final class ExpandedContent {
-    private static let titleFont = NSFont.systemFont(ofSize: 15, weight: .semibold)
-    private static let subtitleFont = NSFont.systemFont(ofSize: 14, weight: .medium)
+    private static let titleFont = NSFont.systemFont(ofSize: 17, weight: .semibold)
+    private static let subtitleFont = NSFont.systemFont(ofSize: 17, weight: .regular)
     private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
-    private static let skipBox = CGSize(width: 31, height: 22)
-    private static let playBox = CGSize(width: 26, height: 26)
+    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    private static let secondary = NSColor(white: 1, alpha: 0.6)
+    private static let skipBox = CGSize(width: 34, height: 21)
+    private static let playBox = CGSize(width: 26, height: 33)
 
     let group = CALayer()
     private let icon = Icon()
@@ -84,9 +87,12 @@ final class ExpandedContent {
     private let wave = Wave(size: Layout.expandedWave, bar: Layout.expandedWaveBar)
     private let track = CALayer()
     private let fill = CALayer()
+    private let elapsed = Clock(countsDown: false)
+    private let remaining = Clock(countsDown: true)
     private let controls: [MediaControl: Icon]
     private var trailing = Trailing.none
     private var progress: Double?
+    private var timeline: (position: Double, duration: Double, playing: Bool)?
     private var showsControls = false
     private var iconSide = Layout.glyph
     private(set) var controlFrames: [MediaControl: CGRect] = [:]
@@ -107,11 +113,12 @@ final class ExpandedContent {
         }
         self.controls = controls
         group.anchorPoint = CGPoint(x: 0.5, y: 0)
+        icon.pictureRadius = Layout.artRadius
         track.cornerRadius = Layout.barHeight / 2
-        fill.cornerRadius = Layout.barHeight / 2
+        track.masksToBounds = true
         fill.anchorPoint = .zero
         track.addSublayer(fill)
-        for layer in [icon.layer, title.layer, subtitle.layer, value.layer, ring.layer, wave.layer, track] {
+        for layer in [icon.layer, title.layer, subtitle.layer, value.layer, ring.layer, wave.layer, track, elapsed.layer, remaining.layer] {
             group.addSublayer(layer)
         }
         for control in MediaControl.allCases {
@@ -125,17 +132,27 @@ final class ExpandedContent {
         iconSide = isPicture ? Layout.art : Layout.glyph
         icon.show(activity?.icon, tint: tint, box: CGSize(width: iconSide, height: iconSide), scale: scale)
         title.show(activity?.title, font: Self.titleFont, color: .white, scale: scale)
-        subtitle.show(activity?.subtitle, font: Self.subtitleFont, color: NSColor(white: 1, alpha: 0.55), scale: scale)
+        subtitle.show(activity?.subtitle, font: Self.subtitleFont, color: Self.secondary, scale: scale)
         value.show(activity?.trailing, font: Self.valueFont, color: tint, scale: scale)
         trailing = Trailing(activity, textWidth: min(value.width, Layout.maximumExpandedTrailingWidth))
         progress = activity?.progress.map { min(max($0, 0), 1) }
         wave.show(playing: trailing == .wave ? activity?.wave : nil, tint: tint)
         ring.show(progress: nil, busy: trailing == .ring && progress == nil, tint: tint, spring: motion.fade)
-        track.backgroundColor = tint.withAlphaComponent(0.25).cgColor
-        fill.backgroundColor = tint.cgColor
+
+        let playing = activity?.wave == true
+        let now = ProcessInfo.processInfo.systemUptime
+        if let activity, let duration = activity.duration, duration > 0, let position = activity.position(at: now) {
+            timeline = (position, duration, playing)
+        } else {
+            timeline = nil
+        }
+        elapsed.show(elapsed: timeline?.position, duration: timeline?.duration, playing: playing, font: Self.timeFont, color: Self.secondary, scale: scale)
+        remaining.show(elapsed: timeline?.position, duration: timeline?.duration, playing: playing, font: Self.timeFont, color: Self.secondary, scale: scale)
+        // A scrubber is neutral, as on iOS; a progress bar takes the activity's color.
+        track.backgroundColor = timeline != nil ? NSColor(white: 1, alpha: 0.15).cgColor : tint.withAlphaComponent(0.25).cgColor
+        fill.backgroundColor = timeline != nil ? Self.secondary.cgColor : tint.cgColor
 
         self.showsControls = showsControls
-        let playing = activity?.wave == true
         let symbols: [MediaControl: (String, CGSize)] = [
             .previous: ("backward.fill", Self.skipBox),
             .playPause: (playing ? "pause.fill" : "play.fill", Self.playBox),
@@ -174,25 +191,21 @@ final class ExpandedContent {
         move(wave.layer, to: CGPoint(x: trailingX, y: textTop + max(titleHeight, Layout.expandedWave.height) / 2), spring)
 
         var bottom = max(icon.isVisible ? middle + leadSide / 2 : 0, textTop + stack)
-        track.isHidden = showsControls || progress == nil
-        controlFrames = [:]
-        if showsControls {
+        var rowMiddle: CGFloat?
+        track.isHidden = true
+        if let timeline {
+            let center = bottom + Layout.scrubberGap
+            move(elapsed.layer, to: CGPoint(x: left + margin + elapsed.width / 2, y: center), spring)
+            move(remaining.layer, to: CGPoint(x: right - margin - remaining.width / 2, y: center), spring)
+            let barLeft = left + margin + elapsed.width + Layout.timeGap
+            let barRight = right - margin - remaining.width - Layout.timeGap
+            scrub(CGRect(x: barLeft, y: center - Layout.barHeight / 2, width: max(0, barRight - barLeft), height: Layout.barHeight), timeline)
+            rowMiddle = center
+            bottom = center + Layout.barHeight / 2
+        } else if !showsControls, let progress {
             let top = bottom + Layout.rowGap
-            let center = top + Layout.controlsHeight / 2
-            let offsets: [MediaControl: CGFloat] = [.previous: -Layout.controlSpacing, .playPause: 0, .next: Layout.controlSpacing]
-            for (control, offset) in offsets {
-                let point = CGPoint(x: offset, y: center)
-                move(controls[control]!.layer, to: point, spring)
-                controlFrames[control] = CGRect(
-                    x: point.x - Layout.controlSpacing / 2,
-                    y: top,
-                    width: Layout.controlSpacing,
-                    height: Layout.controlsHeight
-                )
-            }
-            bottom = top + Layout.controlsHeight
-        } else if let progress {
-            let top = bottom + Layout.rowGap
+            track.isHidden = false
+            fill.removeAnimation(forKey: "timeline")
             track.frame = CGRect(x: left + margin, y: top, width: width - 2 * margin, height: Layout.barHeight)
             fill.position = .zero
             fill.spring(
@@ -201,6 +214,25 @@ final class ExpandedContent {
             )
             bottom = top + Layout.barHeight
         }
+
+        controlFrames = [:]
+        if showsControls {
+            let center = rowMiddle.map { $0 + Layout.controlsGap } ?? bottom + Layout.rowGap + Layout.controlsHeight / 2
+            let offsets: [MediaControl: CGFloat] = [.previous: -Layout.controlSpacing, .playPause: 0, .next: Layout.controlSpacing]
+            for (control, offset) in offsets {
+                let point = CGPoint(x: offset, y: center)
+                move(controls[control]!.layer, to: point, spring)
+                controlFrames[control] = CGRect(
+                    x: point.x - Layout.controlSpacing / 2,
+                    y: center - Layout.controlsHeight / 2,
+                    width: Layout.controlSpacing,
+                    height: Layout.controlsHeight
+                )
+            }
+            let height = max(center + Layout.controlsGap, Layout.expandedMinimumHeight)
+            group.bounds = CGRect(x: left, y: 0, width: width, height: height)
+            return height
+        }
         let height = max(bottom + margin, Layout.expandedMinimumHeight)
         group.bounds = CGRect(x: left, y: 0, width: width, height: height)
         return height
@@ -208,6 +240,26 @@ final class ExpandedContent {
 
     func control(at point: CGPoint) -> MediaControl? {
         controlFrames.first { $0.value.contains(point) }?.key
+    }
+
+    /// The scrubber fills in the render server: while the item plays, one linear animation runs
+    /// the fill from where it is to the end over the time that remains.
+    private func scrub(_ frame: CGRect, _ timeline: (position: Double, duration: Double, playing: Bool)) {
+        track.isHidden = false
+        track.frame = frame
+        fill.removeAllAnimations()
+        fill.position = .zero
+        let done = CGFloat(min(max(timeline.position / timeline.duration, 0), 1))
+        fill.bounds = CGRect(x: 0, y: 0, width: frame.width * done, height: frame.height)
+        let left = timeline.duration - timeline.position
+        guard timeline.playing, left > 0 else { return }
+        let run = CABasicAnimation(keyPath: "bounds.size.width")
+        run.fromValue = frame.width * done
+        run.toValue = frame.width
+        run.duration = left
+        run.fillMode = .forwards
+        run.isRemovedOnCompletion = false
+        fill.add(run, forKey: "timeline")
     }
 
     private func place(_ label: Label, x: CGFloat, y: CGFloat, width: CGFloat, _ spring: Spring?) {

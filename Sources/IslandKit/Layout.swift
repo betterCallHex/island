@@ -84,19 +84,28 @@ struct Layout: Equatable {
     static let bubbleGap: CGFloat = 6
     static let keyline: CGFloat = 1
 
-    static let margin: CGFloat = 18
-    static let art: CGFloat = 56
+    // Expanded, measured from the iOS 26 Now Playing island (371 pt wide) point for point: a Mac
+    // point is a little larger than an iPhone's, but the screen is about twice as far away.
+    static let margin: CGFloat = 22
+    static let art: CGFloat = 64
+    static let artRadius: CGFloat = 0.17
     static let glyph: CGFloat = 40
-    static let textGap: CGFloat = 14
+    static let textGap: CGFloat = 20
     static let belowNotch: CGFloat = 2
     static let expandedRing: CGFloat = 24
     static let expandedRingLine: CGFloat = 3
-    static let expandedWave = CGSize(width: 27, height: 18)
-    static let expandedWaveBar: CGFloat = 3
+    static let expandedWave = CGSize(width: 25, height: 21)
+    static let expandedWaveBar: CGFloat = 2.8
     static let rowGap: CGFloat = 14
-    static let barHeight: CGFloat = 6
-    static let controlsHeight: CGFloat = 34
-    static let controlSpacing: CGFloat = 56
+    static let barHeight: CGFloat = 7
+    /// From the bottom of the art to the middle of the scrubber.
+    static let scrubberGap: CGFloat = 24
+    static let timeGap: CGFloat = 9
+    /// From the middle of the scrubber to the middle of the transport controls, and from there
+    /// to the bottom edge.
+    static let controlsGap: CGFloat = 43
+    static let controlsHeight: CGFloat = 44
+    static let controlSpacing: CGFloat = 70
     static let expandedMinimumHeight: CGFloat = 84
     static let maximumExpandedTrailingWidth: CGFloat = 120
 

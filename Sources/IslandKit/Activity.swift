@@ -10,11 +10,27 @@ struct Activity: Codable, Equatable, Sendable {
     var progress: Double?
     var busy: Bool?
     var wave: Bool?
+    var elapsed: Double?
+    var duration: Double?
     var priority: Int?
     var ttl: Double?
     var alert: Bool?
     var open: String?
     var pid: Int32?
+    /// When `elapsed` was true, in seconds of system uptime. Stamped on arrival, never sent.
+    var elapsedAt: Double?
+
+    private enum CodingKeys: String, CodingKey {
+        case id, icon, tint, title, subtitle, trailing, progress, busy, wave, elapsed, duration
+        case priority, ttl, alert, open, pid
+    }
+
+    /// Seconds into the item at `now`: `elapsed` runs on while `wave` is true, up to `duration`.
+    func position(at now: Double) -> Double? {
+        guard let elapsed else { return nil }
+        let running = wave == true ? max(0, now - (elapsedAt ?? now)) : 0
+        return min(max(elapsed + running, 0), duration ?? .infinity)
+    }
 
     func merged(with change: Activity) -> Activity {
         Activity(
@@ -27,11 +43,14 @@ struct Activity: Codable, Equatable, Sendable {
             progress: change.progress ?? progress,
             busy: change.busy ?? busy,
             wave: change.wave ?? wave,
+            elapsed: change.elapsed ?? elapsed,
+            duration: change.duration ?? duration,
             priority: change.priority ?? priority,
             ttl: change.ttl ?? ttl,
             alert: change.alert ?? alert,
             open: change.open ?? open,
-            pid: change.pid ?? pid
+            pid: change.pid ?? pid,
+            elapsedAt: change.elapsed != nil ? change.elapsedAt : elapsedAt
         )
     }
 }

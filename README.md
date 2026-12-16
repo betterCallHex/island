@@ -33,7 +33,7 @@ The presentations follow the iOS Dynamic Island, with sizes measured from it and
 
 - **Compact**: one activity grows the island into a capsule around the notch. The icon sits in the leading end, concentric with its curve; the trailing end holds text, a progress ring, a spinner, or a Now Playing waveform. Both sides are as wide as the wider one needs, snug against the notch.
 - **Minimal**: with two activities, the one in front shrinks to its icon, attached to the leading side of the notch, and the other is pulled out into a detached circle (an oval for a waveform) on the trailing side.
-- **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`. Art or icon on the left, title and subtitle just under the notch, the value, waveform or spinner on the right, and a progress bar or, for Now Playing, previous / play-pause / next below.
+- **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`. Laid out point for point like the iOS 26 Now Playing island: art or icon on the left, title and subtitle just under the notch, the value, waveform or spinner on the right, then a scrubber with the elapsed and remaining times when the activity has `elapsed` and `duration`, and a progress bar or, for Now Playing, previous / play-pause / next.
 
 On a dark menu bar a thin key line, tinted like the activity, outlines the island as it does on iOS. Content leaves faster than it arrives, blurring and scaling with the shape's spring; once the springs settle the blur filters come off and hidden content leaves the render tree.
 
@@ -41,7 +41,7 @@ An alert brings its activity to the front, so the island expands on the activity
 
 ## Now Playing
 
-Music and Spotify announce every track change with a system notification, so Island shows the playing track at no cost while idle: a note and a moving waveform in the player's color, which holds still when you pause and goes 5 minutes later. It sits behind your other activities (priority -1). Expanded, it offers previous, play/pause and next; the first use asks for permission to control the player. A click elsewhere opens the player. `"nowPlaying": false` turns it off.
+Music and Spotify announce every play, pause and track change with a system notification, so Island shows the playing track at no cost while idle: the album art and a moving waveform in the art's most vivid color, which holds still when you pause and goes 5 minutes later. It sits behind your other activities (priority -1). Expanded, it shows the scrubber with elapsed and remaining times and offers previous, play/pause and next. The notification carries no art, so Island asks the player for it once per track (Spotify gives a URL, fetched once); the first time, macOS asks whether Island may control the player. The times and the scrubber run in the render server, so a playing track costs Island nothing per second. A click elsewhere opens the player. `"nowPlaying": false` turns it off.
 
 ## Claude Code
 
