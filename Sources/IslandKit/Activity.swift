@@ -9,6 +9,7 @@ struct Activity: Codable, Equatable, Sendable {
     var trailing: String?
     var progress: Double?
     var busy: Bool?
+    var wave: Bool?
     var priority: Int?
     var ttl: Double?
     var alert: Bool?
@@ -25,6 +26,7 @@ struct Activity: Codable, Equatable, Sendable {
             trailing: change.trailing ?? trailing,
             progress: change.progress ?? progress,
             busy: change.busy ?? busy,
+            wave: change.wave ?? wave,
             priority: change.priority ?? priority,
             ttl: change.ttl ?? ttl,
             alert: change.alert ?? alert,

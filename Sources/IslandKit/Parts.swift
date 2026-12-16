@@ -109,3 +109,62 @@ final class Ring {
         layer.add(spin, forKey: "spin")
     }
 }
+
+/// The Now Playing waveform: rounded bars that rise and fall while music plays and rest low
+/// when it pauses. Each bar loops one autoreversing animation in the render server, so a
+/// playing waveform costs this process nothing per frame.
+@MainActor
+final class Wave {
+    private static let heights: [CGFloat] = [0.45, 0.8, 1, 0.62, 0.9, 0.5]
+    private static let periods: [Double] = [0.47, 0.39, 0.53, 0.43, 0.36, 0.5]
+    private static let resting: CGFloat = 0.25
+
+    let layer = CALayer()
+    private var bars: [CALayer] = []
+    private var isPlaying: Bool?
+
+    var isVisible: Bool { !layer.isHidden }
+
+    init(size: CGSize, bar: CGFloat) {
+        layer.bounds = CGRect(origin: .zero, size: size)
+        let count = Self.heights.count
+        let gap = (size.width - CGFloat(count) * bar) / CGFloat(count - 1)
+        bars = (0..<count).map { index in
+            let shape = CALayer()
+            shape.bounds = CGRect(x: 0, y: 0, width: bar, height: size.height)
+            shape.position = CGPoint(x: CGFloat(index) * (bar + gap) + bar / 2, y: size.height / 2)
+            shape.cornerRadius = bar / 2
+            layer.addSublayer(shape)
+            return shape
+        }
+    }
+
+    /// `playing` nil hides the waveform.
+    func show(playing: Bool?, tint: NSColor) {
+        layer.isHidden = playing == nil
+        for bar in bars {
+            bar.backgroundColor = tint.cgColor
+        }
+        guard let playing, playing != isPlaying else { return }
+        isPlaying = playing
+        for (index, bar) in bars.enumerated() {
+            let peak = Self.heights[index]
+            bar.removeAnimation(forKey: "level")
+            bar.setValue(playing ? peak : max(Self.resting, bar.bounds.width / bar.bounds.height), forKeyPath: "transform.scale.y")
+            guard playing else { continue }
+            let level = CABasicAnimation(keyPath: "transform.scale.y")
+            level.fromValue = max(0.2, peak * 0.35)
+            level.toValue = peak
+            level.duration = Self.periods[index]
+            level.autoreverses = true
+            level.repeatCount = .infinity
+            level.timeOffset = Self.periods[index] * Double(index) * 0.37
+            level.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            bar.add(level, forKey: "level")
+        }
+    }
+
+    func hide() {
+        show(playing: nil, tint: .clear)
+    }
+}

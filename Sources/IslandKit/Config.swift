@@ -1,12 +1,12 @@
 import Foundation
 
 struct Config: Codable, Equatable {
-    var expandedWidth: CGFloat = 400
+    var expandedWidth: CGFloat = 440
     var notchRadius: CGFloat = 9
     /// Unset keeps compact and minimal presentations fully rounded, as on iOS.
     var compactRadius: CGFloat?
     /// Concentric with the display corners on iOS; clamped to half the island's height.
-    var expandedRadius: CGFloat = 44
+    var expandedRadius: CGFloat = 40
     var expandResponse = 0.42
     var expandDamping = 0.74
     var collapseResponse = 0.36

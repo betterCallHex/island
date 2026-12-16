@@ -26,6 +26,8 @@ final class IslandController {
         panel.contentView = view
         view.onHover = { [weak self] zone in self?.hoverChanged(zone) }
         view.onClick = { [weak self] in self?.clicked() }
+        view.onControl = { [weak self] control in self?.nowPlaying?.send(control) }
+        view.onAppearance = { [weak self] in self?.render() }
         nowPlaying = NowPlaying { [weak self] activity in self?.nowPlayingChanged(activity) }
     }
 
@@ -196,7 +198,8 @@ final class IslandController {
             IslandState(
                 presentation: next,
                 primary: store.primary,
-                secondary: secondary
+                secondary: secondary,
+                controls: store.primary?.id == NowPlaying.id
             ),
             layout: layout,
             motion: motion

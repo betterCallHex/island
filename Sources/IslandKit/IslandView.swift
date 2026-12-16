@@ -4,27 +4,33 @@ struct IslandState {
     var presentation: Presentation
     var primary: Activity?
     var secondary: Activity?
+    var controls = false
 }
 
 @MainActor
 final class IslandView: NSView {
     private static let earRadius: CGFloat = 6
-    private static let bubbleIconBox = CGSize(width: 16, height: 16)
     private static let hiddenBlur: CGFloat = 8
 
     var onHover: (HoverZone?) -> Void = { _ in }
     var onClick: () -> Void = {}
+    var onControl: (MediaControl) -> Void = { _ in }
+    var onAppearance: () -> Void = {}
 
     private let body = CALayer()
+    private let keyline = CALayer()
     private let leftEar = CAShapeLayer()
     private let rightEar = CAShapeLayer()
+    private let leftEarLine = CAShapeLayer()
+    private let rightEarLine = CAShapeLayer()
     private let bubble = CALayer()
     private let bubbleIcon = Icon()
+    private let bubbleWave = Wave(size: Layout.wave, bar: Layout.waveBar)
     private let compact = CompactContent()
     private let expanded = ExpandedContent()
     private var presentation = Presentation.idle
     private var layout: Layout?
-    private var centerX: CGFloat = 0
+    private var anchor = CGPoint.zero
     private var footprint = CGRect.zero
     private var zone: HoverZone?
     private var hoverArea: NSTrackingArea?
@@ -54,7 +60,18 @@ final class IslandView: NSView {
 
     override func mouseUp(with event: NSEvent) {
         guard zone == .handle || zone == .body else { return }
+        let point = flipped(convert(event.locationInWindow, from: nil))
+        let inBody = CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
+        if presentation == .expanded, let control = expanded.control(at: inBody) {
+            onControl(control)
+            return
+        }
         onClick()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearance()
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -86,12 +103,12 @@ final class IslandView: NSView {
         CATransaction.setDisableActions(true)
 
         compact.update(state.primary, scale: scale, motion: motion)
-        expanded.update(state.primary, scale: scale)
-        let tint = NSColor.tint(state.secondary?.tint)
-        bubbleIcon.show(state.secondary?.icon, tint: tint, box: Self.bubbleIconBox, scale: scale)
+        expanded.update(state.primary, controls: state.controls, scale: scale, motion: motion)
+        let secondTrailing = Trailing(state.secondary, textWidth: 0)
+        showBubbleContent(state.secondary, trailing: secondTrailing, scale: scale)
 
-        let slot = layout.slot(trailingWidth: compact.trailingWidth)
-        let compactFrame = layout.frame(for: .compact, slot: slot)
+        let side = layout.compactSide(compact.trailing)
+        let compactFrame = layout.frame(for: .compact, side: side)
         let minimalFrame = layout.frame(for: .minimal)
         let expandedWidth = layout.expandedWidth(trailingWidth: expanded.trailingWidth)
         let expandedHeight = expanded.layout(
@@ -102,18 +119,20 @@ final class IslandView: NSView {
         )
         let outline = layout.frame(
             for: state.presentation,
-            slot: slot,
+            side: side,
             expanded: CGSize(width: expandedWidth, height: expandedHeight)
         )
         let anchor = CGPoint(x: bounds.midX, y: layout.topInset)
         let minimal = state.presentation == .minimal
 
         shapeIsland(outline, anchor: anchor, layout: layout, presentation: state.presentation, motion: motion)
+        paintKeylines(primary: state.primary, secondary: state.secondary)
         compact.layout(leading: minimal ? minimalFrame : compactFrame, compact: compactFrame, minimal: minimal, motion: motion)
         reveal(compact.group, state.presentation == .compact || minimal, hiddenScale: 1.2, motion: motion)
         reveal(expanded.group, state.presentation == .expanded, hiddenScale: 0.85, motion: motion)
         let bubbleSlot = placeBubble(
             visible: minimal,
+            width: layout.bubbleWidth(secondTrailing),
             outline: outline,
             resting: minimalFrame,
             anchor: anchor,
@@ -124,7 +143,7 @@ final class IslandView: NSView {
         settle(after: motion.settlingDuration)
 
         self.layout = layout
-        centerX = anchor.x
+        self.anchor = anchor
         let island = outline.offsetBy(dx: anchor.x, dy: anchor.y)
         let resting = (state.secondary == nil ? compactFrame : minimalFrame).offsetBy(dx: anchor.x, dy: anchor.y)
         let next = [state.primary == nil ? nil : resting, state.secondary == nil ? nil : bubbleSlot]
@@ -138,7 +157,7 @@ final class IslandView: NSView {
     private func track(_ event: NSEvent) {
         guard let layout else { return }
         let point = flipped(convert(event.locationInWindow, from: nil))
-        enter(layout.hoverZone(at: point, centerX: centerX))
+        enter(layout.hoverZone(at: point, centerX: anchor.x))
     }
 
     private func enter(_ next: HoverZone?) {
@@ -159,21 +178,34 @@ final class IslandView: NSView {
             group.opacity = 0
             group.isHidden = true
         }
+        keyline.cornerCurve = .continuous
+        keyline.anchorPoint = CGPoint(x: 0.5, y: 0)
+        keyline.borderWidth = Layout.keyline
+        body.addSublayer(keyline)
 
         leftEar.path = Self.earPath(mirrored: false)
         rightEar.path = Self.earPath(mirrored: true)
+        leftEarLine.path = Self.earLine(mirrored: false)
+        rightEarLine.path = Self.earLine(mirrored: true)
         leftEar.anchorPoint = CGPoint(x: 1, y: 0)
         rightEar.anchorPoint = CGPoint(x: 0, y: 0)
-        for ear in [leftEar, rightEar] {
+        for (ear, line) in [(leftEar, leftEarLine), (rightEar, rightEarLine)] {
             ear.bounds = CGRect(x: 0, y: 0, width: Self.earRadius, height: Self.earRadius)
             ear.fillColor = .black
             ear.opacity = 0
+            line.frame = ear.bounds
+            line.fillColor = nil
+            line.lineWidth = Layout.keyline
+            ear.addSublayer(line)
         }
 
         bubble.backgroundColor = .black
+        bubble.cornerCurve = .continuous
+        bubble.borderWidth = Layout.keyline
         bubble.opacity = 0
         bubble.isHidden = true
         bubble.addSublayer(bubbleIcon.layer)
+        bubble.addSublayer(bubbleWave.layer)
 
         for layer in [leftEar, rightEar, body, bubble] {
             root.addSublayer(layer)
@@ -184,12 +216,23 @@ final class IslandView: NSView {
     /// as the minimal presentation does. The layer's own coordinates keep the notch's center at
     /// zero, which lets the content groups ignore which way the outline grows.
     private func shapeIsland(_ outline: CGRect, anchor: CGPoint, layout: Layout, presentation: Presentation, motion: Motion) {
-        body.maskedCorners = layout.notch.isHardware
+        let corners: CACornerMask = layout.notch.isHardware
             ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+        let radius = layout.cornerRadius(for: presentation, height: outline.height)
+        body.maskedCorners = corners
         body.spring(position: CGPoint(x: anchor.x + outline.midX, y: anchor.y), motion.shape)
         body.spring(bounds: CGRect(x: outline.minX, y: 0, width: outline.width, height: outline.height), motion.shape)
-        body.spring(cornerRadius: layout.cornerRadius(for: presentation, height: outline.height), motion.shape)
+        body.spring(cornerRadius: radius, motion.shape)
+
+        // The keyline follows the body with the same springs. Hanging from the bezel, it starts
+        // one point above the island so the body clips its top edge away.
+        let lift: CGFloat = layout.notch.isHardware ? Layout.keyline : 0
+        keyline.maskedCorners = corners
+        keyline.spring(position: CGPoint(x: outline.midX, y: -lift), motion.shape)
+        keyline.spring(bounds: CGRect(x: 0, y: 0, width: outline.width, height: outline.height + lift), motion.shape)
+        keyline.spring(cornerRadius: radius, motion.shape)
+
         leftEar.spring(position: CGPoint(x: anchor.x + outline.minX, y: 0), motion.shape)
         rightEar.spring(position: CGPoint(x: anchor.x + outline.maxX, y: 0), motion.shape)
 
@@ -204,9 +247,36 @@ final class IslandView: NSView {
         }
     }
 
+    /// iOS draws a thin key line around the island on dark backgrounds, tinted like its content,
+    /// so the black shape keeps its edge against a dark menu bar. Artwork keeps a neutral one.
+    private func paintKeylines(primary: Activity?, secondary: Activity?) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let color = Self.keylineColor(primary, dark: dark)
+        keyline.borderColor = color
+        leftEarLine.strokeColor = color
+        rightEarLine.strokeColor = color
+        bubble.borderColor = Self.keylineColor(secondary, dark: dark)
+    }
+
+    private static func keylineColor(_ activity: Activity?, dark: Bool) -> CGColor {
+        guard dark, let activity else { return .clear }
+        if activity.icon.map(Artwork.isFile) == true {
+            return NSColor(white: 1, alpha: 0.16).cgColor
+        }
+        return NSColor.tint(activity.tint).withAlphaComponent(0.38).cgColor
+    }
+
+    private func showBubbleContent(_ activity: Activity?, trailing: Trailing, scale: CGFloat) {
+        let tint = NSColor.tint(activity?.tint)
+        let wave = trailing == .wave
+        let side = Layout.compactIcon
+        bubbleIcon.show(wave ? nil : activity?.icon, tint: tint, box: CGSize(width: side, height: side), scale: scale)
+        bubbleWave.show(playing: wave ? activity?.wave : nil, tint: tint)
+    }
+
     /// Runs once the springs of the last render have come to rest: hides what is invisible and
-    /// drops the blur filters, so a settled island composites as plain layers and a spinner in
-    /// it never runs through Core Image. Each new render reschedules it.
+    /// drops the blur filters, so a settled island composites as plain layers and a spinner or
+    /// waveform in it never runs through Core Image. Each new render reschedules it.
     private func settle(after delay: Double) {
         settling?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -250,26 +320,28 @@ final class IslandView: NSView {
     /// island and tucks back under it when it goes.
     private func placeBubble(
         visible: Bool,
+        width: CGFloat,
         outline: CGRect,
         resting: CGRect,
         anchor: CGPoint,
         layout: Layout,
         motion: Motion
     ) -> CGRect {
-        let diameter = layout.bubbleDiameter
+        let height = layout.notch.height
         let edge = anchor.x + outline.maxX
-        let centerX = visible ? edge + Layout.bubbleGap + diameter / 2 : edge - diameter / 2
+        let centerX = visible ? edge + Layout.bubbleGap + width / 2 : edge - width / 2
         if visible {
             bubble.isHidden = false
         }
-        bubble.bounds = CGRect(x: 0, y: 0, width: diameter, height: diameter)
-        bubble.cornerRadius = diameter / 2
-        bubbleIcon.layer.position = CGPoint(x: diameter / 2, y: diameter / 2)
-        bubble.spring(position: CGPoint(x: centerX, y: anchor.y + diameter / 2), motion.shape)
+        bubble.bounds = CGRect(x: 0, y: 0, width: width, height: height)
+        bubble.cornerRadius = height / 2
+        bubbleIcon.layer.position = CGPoint(x: width / 2, y: height / 2)
+        bubbleWave.layer.position = CGPoint(x: width / 2, y: height / 2)
+        bubble.spring(position: CGPoint(x: centerX, y: anchor.y + height / 2), motion.shape)
         bubble.spring(opacity: visible ? 1 : 0, visible ? motion.fade : motion.conceal)
         bubble.spring("transform.scale", to: visible ? 1 : 0.4, motion.shape)
         let visibleMinX = anchor.x + resting.maxX + Layout.bubbleGap
-        return CGRect(x: visibleMinX, y: anchor.y, width: diameter, height: diameter)
+        return CGRect(x: visibleMinX, y: anchor.y, width: width, height: height)
     }
 
     private func flipped(_ rect: CGRect) -> CGRect {
@@ -287,6 +359,7 @@ final class IslandView: NSView {
         return filter
     }
 
+    /// The concave flare joining the island to the bezel.
     private static func earPath(mirrored: Bool) -> CGPath {
         let radius = earRadius
         let path = CGMutablePath()
@@ -301,6 +374,22 @@ final class IslandView: NSView {
             radius: radius
         )
         path.closeSubpath()
+        return path
+    }
+
+    /// The keyline along the flare's curve, half a point inside the black so it meets the
+    /// body's keyline, which a border draws half a point inside the island's edge.
+    private static func earLine(mirrored: Bool) -> CGPath {
+        let radius = earRadius
+        let path = CGMutablePath()
+        let center = CGPoint(x: mirrored ? radius : 0, y: radius)
+        path.addArc(
+            center: center,
+            radius: radius + Layout.keyline / 2,
+            startAngle: mirrored ? .pi : 0,
+            endAngle: 1.5 * .pi,
+            clockwise: !mirrored
+        )
         return path
     }
 }

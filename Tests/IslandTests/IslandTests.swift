@@ -110,17 +110,32 @@ struct LayoutTests {
         #expect(hardware.topInset == 0)
     }
 
-    @Test func compactGrowsSymmetricallyAroundTheNotch() {
-        let slot = hardware.slot(trailingWidth: 30)
-        #expect(slot == 50)
-        #expect(hardware.frame(for: .compact, slot: slot) == CGRect(x: -139.5, y: 0, width: 279, height: 32))
+    @Test func compactIconIsConcentricWithTheCapsuleEnd() {
+        #expect(hardware.compactPad == (32 - Layout.compactIcon) / 2)
+        #expect(hardware.minimalWidth == hardware.compactPad + Layout.compactIcon + Layout.compactInner)
+    }
+
+    @Test func compactSidesStaySnugAndBalanced() {
+        let iconOnly = hardware.compactSide(.none)
+        #expect(iconOnly == hardware.minimalWidth)
+        #expect(hardware.compactSide(.wave) == iconOnly)
+        #expect(hardware.compactSide(.ring) == iconOnly)
+        #expect(hardware.compactSide(.text(width: 40)) == Layout.compactTextPad + 40 + Layout.compactInner)
+        #expect(hardware.compactSide(.text(width: 500)) == Layout.maximumCompactSide)
+        #expect(hardware.frame(for: .compact, side: 50) == CGRect(x: -139.5, y: 0, width: 279, height: 32))
     }
 
     @Test func minimalIsAttachedToTheLeadingSideOnly() {
         let minimal = hardware.frame(for: .minimal)
         #expect(minimal.maxX == 179 / 2)
-        #expect(minimal.minX == -179 / 2 - 32)
+        #expect(minimal.minX == -179 / 2 - hardware.minimalWidth)
         #expect(minimal.height == 32)
+    }
+
+    @Test func detachedBubbleIsACircleOrAnOvalForAWaveform() {
+        #expect(hardware.bubbleWidth(.none) == 32)
+        #expect(hardware.bubbleWidth(.ring) == 32)
+        #expect(hardware.bubbleWidth(.wave) > 32)
     }
 
     @Test func presentationsGrowInTheirIOSOrder() {
@@ -129,27 +144,30 @@ struct LayoutTests {
         #expect(Presentation.compact < .expanded)
     }
 
-    @Test func slotNeverShrinksBelowTheIconAndCapsLongText() {
-        #expect(hardware.slot(trailingWidth: 0) == 38)
-        #expect(hardware.slot(trailingWidth: 500) == Layout.maximumTrailingWidth + 2 * Layout.slotPadding)
+    @Test func trailingFollowsTextThenWaveThenRing() {
+        #expect(Trailing(Activity(id: "a", trailing: "42%", progress: 0.4), textWidth: 30) == .text(width: 30))
+        #expect(Trailing(Activity(id: "a", trailing: "", wave: true), textWidth: 0) == .wave)
+        #expect(Trailing(Activity(id: "a", progress: 0.4), textWidth: 0) == .ring)
+        #expect(Trailing(Activity(id: "a", busy: true), textWidth: 0) == .ring)
+        #expect(Trailing(Activity(id: "a", busy: false), textWidth: 0) == Trailing.none)
+        #expect(Trailing(nil, textWidth: 0) == Trailing.none)
     }
 
     @Test func compactAndMinimalAreCapsulesAndExpandedIsConcentric() {
         #expect(hardware.cornerRadius(for: .compact, height: 32) == 16)
         #expect(hardware.cornerRadius(for: .minimal, height: 32) == 16)
         #expect(hardware.cornerRadius(for: .idle, height: 32) == Config().notchRadius)
-        #expect(hardware.cornerRadius(for: .expanded, height: 84) == 42)
-        #expect(hardware.cornerRadius(for: .expanded, height: 160) == 44)
+        #expect(hardware.cornerRadius(for: .expanded, height: 70) == 35)
+        #expect(hardware.cornerRadius(for: .expanded, height: 160) == Config().expandedRadius)
         var square = Config()
         square.compactRadius = 10
         #expect(Layout(notch: hardware.notch, config: square).cornerRadius(for: .compact, height: 32) == 10)
     }
 
-    @Test func expandedLeavesRoomBesideTheCameraForTheIconAndTheValue() {
+    @Test func expandedLeavesRoomBesideTheTextForTheArtAndTheValue() {
         #expect(hardware.expandedWidth(trailingWidth: 0) == Config().expandedWidth)
         let wide = hardware.expandedWidth(trailingWidth: 200)
-        let side = Layout.expandedMargin + Layout.expandedGap + Layout.maximumExpandedTrailingWidth
-        #expect(wide == 179 + 2 * side)
+        #expect(wide == 179 + 2 * (Layout.margin + Layout.textGap + Layout.maximumExpandedTrailingWidth))
     }
 
     @Test func pillFloatsBelowTheMenuBarEdgeAsACapsule() {
@@ -178,8 +196,8 @@ struct LayoutTests {
     }
 
     @Test func windowFitsTheWidestIslandPlusTheBubble() {
-        let widestCompact = hardware.frame(for: .compact, slot: hardware.slot(trailingWidth: .infinity))
-        #expect(hardware.windowSize.width >= widestCompact.width + 2 * (hardware.bubbleDiameter + Layout.bubbleGap))
+        let widestCompact = hardware.frame(for: .compact, side: hardware.compactSide(.text(width: .infinity)))
+        #expect(hardware.windowSize.width >= widestCompact.width + 2 * (hardware.bubbleWidth(.wave) + Layout.bubbleGap))
         #expect(hardware.windowSize.width >= hardware.expandedWidth(trailingWidth: .infinity))
     }
 }
@@ -232,6 +250,8 @@ struct ClaudeHookTests {
         #expect(command("Notification", ["message": "Needs permission"])?["alert"] as? Bool == true)
         #expect(command("Stop")?["alert"] as? Bool == true)
         #expect(command("Stop")?["busy"] as? Bool == false)
+        #expect(command("Stop")?["trailing"] as? String == "Done")
+        #expect(command("UserPromptSubmit")?["trailing"] as? String == "")
         #expect(command("Interrupt")?["alert"] == nil)
         #expect(command("StopFailure")?["subtitle"] as? String == "Stopped on an error")
     }
@@ -264,6 +284,11 @@ struct ClaudeHookTests {
 struct NowPlayingTests {
     let music = NowPlaying.players[0]
 
+    @Test func controlsBecomeAppleScriptForThePlayerThatReported() {
+        #expect(NowPlaying.script(.playPause, player: music) == #"tell application "Music" to playpause"#)
+        #expect(NowPlaying.script(.next, player: NowPlaying.players[1]) == #"tell application "Spotify" to next track"#)
+    }
+
     @Test func playingTrackBecomesALowPriorityActivity() throws {
         let activity = try #require(NowPlaying.activity(
             from: ["Player State": "Playing", "Name": "Teardrop", "Artist": "Massive Attack"],
@@ -272,13 +297,15 @@ struct NowPlayingTests {
         #expect(activity.title == "Teardrop")
         #expect(activity.subtitle == "Massive Attack")
         #expect(activity.icon == "music.note")
+        #expect(activity.wave == true)
         #expect(activity.priority == -1)
         #expect(activity.ttl == 0)
     }
 
     @Test func pausedTrackLingersThenStoppedTrackDismisses() {
         let paused = NowPlaying.activity(from: ["Player State": "Paused", "Name": "Teardrop"], player: music)
-        #expect(paused?.icon == "pause.fill")
+        #expect(paused?.icon == "music.note")
+        #expect(paused?.wave == false)
         #expect(paused?.ttl == NowPlaying.pausedLinger)
         #expect(NowPlaying.activity(from: ["Player State": "Stopped", "Name": "Teardrop"], player: music) == nil)
         #expect(NowPlaying.activity(from: ["Player State": "Playing"], player: music) == nil)

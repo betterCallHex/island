@@ -15,6 +15,31 @@ enum HoverZone {
     case handle, menuBar, body
 }
 
+/// What sits on the trailing side of an activity: its text, a Now Playing waveform, or a ring
+/// for progress or work in flight.
+enum Trailing: Equatable {
+    case none
+    case text(width: CGFloat)
+    case wave
+    case ring
+
+    init(_ activity: Activity?, textWidth: CGFloat) {
+        guard let activity else {
+            self = .none
+            return
+        }
+        if activity.trailing?.nonEmpty != nil {
+            self = .text(width: textWidth)
+        } else if activity.wave != nil {
+            self = .wave
+        } else if activity.progress != nil || activity.busy == true {
+            self = .ring
+        } else {
+            self = .none
+        }
+    }
+}
+
 struct Notch: Equatable {
     var width: CGFloat
     var height: CGFloat
@@ -43,16 +68,35 @@ extension Notch {
     }
 }
 
-/// Geometry after Apple's Live Activity specifications: compact and minimal presentations are as
-/// tall as the camera and fully rounded, the expanded presentation is 84–160 pt tall with corners
-/// concentric to the display, and its content wraps tightly around the camera.
+/// Geometry measured from the iOS Dynamic Island and scaled from its 37 pt camera to the notch:
+/// compact content is concentric with the capsule's ends and snug against the camera, both sides
+/// are as wide as the wider one needs, and the expanded presentation lines its content up in rows
+/// under the camera inside an even margin concentric with its corners.
 struct Layout: Equatable {
-    static let slotPadding: CGFloat = 10
-    static let maximumTrailingWidth: CGFloat = 110
+    static let compactIcon: CGFloat = 20
+    static let compactTextPad: CGFloat = 8
+    static let compactInner: CGFloat = 3
+    static let maximumCompactSide: CGFloat = 120
+    static let ring: CGFloat = 18
+    static let ringLine: CGFloat = 2.5
+    static let wave = CGSize(width: 19.5, height: 13)
+    static let waveBar: CGFloat = 2
     static let bubbleGap: CGFloat = 6
-    static let expandedMargin: CGFloat = 20
-    static let expandedIconSide: CGFloat = 44
-    static let expandedGap: CGFloat = 12
+    static let keyline: CGFloat = 1
+
+    static let margin: CGFloat = 18
+    static let art: CGFloat = 56
+    static let glyph: CGFloat = 40
+    static let textGap: CGFloat = 14
+    static let belowNotch: CGFloat = 2
+    static let expandedRing: CGFloat = 24
+    static let expandedRingLine: CGFloat = 3
+    static let expandedWave = CGSize(width: 27, height: 18)
+    static let expandedWaveBar: CGFloat = 3
+    static let rowGap: CGFloat = 14
+    static let barHeight: CGFloat = 6
+    static let controlsHeight: CGFloat = 34
+    static let controlSpacing: CGFloat = 56
     static let expandedMinimumHeight: CGFloat = 84
     static let maximumExpandedTrailingWidth: CGFloat = 120
 
@@ -60,25 +104,39 @@ struct Layout: Equatable {
     var config: Config
 
     var topInset: CGFloat { notch.isHardware ? 0 : config.pillTopInset }
-    var bubbleDiameter: CGFloat { notch.height }
-    var minimalWidth: CGFloat { notch.height }
 
-    /// Where expanded content starts below the island's top edge. A hardware island hangs from
-    /// the bezel, so its content can sit close to it; a floating pill keeps an even inner margin.
-    var expandedTop: CGFloat { notch.isHardware ? 10 : 14 }
+    /// Insets the leading icon so it is concentric with the capsule's rounded end.
+    var compactPad: CGFloat { (notch.height - Self.compactIcon) / 2 }
 
-    func slot(trailingWidth: CGFloat) -> CGFloat {
-        max(notch.height + 6, min(trailingWidth, Self.maximumTrailingWidth) + 2 * Self.slotPadding)
+    /// The leading side: icon plus its concentric padding, and the attached minimal presentation.
+    var minimalWidth: CGFloat { compactPad + Self.compactIcon + Self.compactInner }
+
+    /// One side of the compact presentation. Both sides take this width so the island stays
+    /// balanced around the camera.
+    func compactSide(_ trailing: Trailing) -> CGFloat {
+        let needed: CGFloat = switch trailing {
+        case .none: 0
+        case .text(let width): Self.compactTextPad + width + Self.compactInner
+        case .wave: (notch.height - Self.wave.width) / 2 + Self.wave.width + Self.compactInner
+        case .ring: (notch.height - Self.ring) / 2 + Self.ring + Self.compactInner
+        }
+        return max(minimalWidth, min(needed, Self.maximumCompactSide))
     }
 
-    /// Wide enough for the leading icon and the trailing value to sit beside the camera.
+    /// The detached minimal presentation: a circle, or an oval when a waveform needs the room.
+    func bubbleWidth(_ trailing: Trailing) -> CGFloat {
+        guard trailing == .wave else { return notch.height }
+        return max(notch.height, Self.wave.width + 2 * compactPad + 2)
+    }
+
+    /// Wide enough for the leading art and the trailing value beside the text.
     func expandedWidth(trailingWidth: CGFloat) -> CGFloat {
-        let side = max(Self.expandedIconSide, min(trailingWidth, Self.maximumExpandedTrailingWidth))
-        return max(config.expandedWidth, notch.width + 2 * (Self.expandedMargin + Self.expandedGap + side))
+        let side = max(Self.art, min(trailingWidth, Self.maximumExpandedTrailingWidth))
+        return max(config.expandedWidth, notch.width + 2 * (Self.margin + Self.textGap + side))
     }
 
     /// The island's outline, horizontally relative to the center of the notch.
-    func frame(for presentation: Presentation, slot: CGFloat = 0, expanded: CGSize = .zero) -> CGRect {
+    func frame(for presentation: Presentation, side: CGFloat = 0, expanded: CGSize = .zero) -> CGRect {
         let half = notch.width / 2
         switch presentation {
         case .idle where notch.isHardware:
@@ -88,7 +146,7 @@ struct Layout: Equatable {
         case .minimal:
             return CGRect(x: -half - minimalWidth, y: 0, width: notch.width + minimalWidth, height: notch.height)
         case .compact:
-            return CGRect(x: -half - slot, y: 0, width: notch.width + 2 * slot, height: notch.height)
+            return CGRect(x: -half - side, y: 0, width: notch.width + 2 * side, height: notch.height)
         case .expanded:
             return CGRect(x: -expanded.width / 2, y: 0, width: expanded.width, height: expanded.height)
         }
@@ -119,8 +177,9 @@ struct Layout: Equatable {
     var windowSize: CGSize {
         let widest = max(
             expandedWidth(trailingWidth: .infinity),
-            notch.width + 2 * slot(trailingWidth: .infinity)
+            notch.width + 2 * Self.maximumCompactSide
         )
-        return CGSize(width: widest + 2 * (bubbleDiameter + Self.bubbleGap) + 40, height: 260)
+        let bubble = bubbleWidth(.wave) + Self.bubbleGap
+        return CGSize(width: widest + 2 * bubble + 40, height: 260)
     }
 }
