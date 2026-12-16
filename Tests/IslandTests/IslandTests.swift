@@ -36,6 +36,15 @@ struct ActivityStoreTests {
         #expect(store.primary?.id == "build")
     }
 
+    @Test func promoteBringsAnAlertingActivityToTheFrontOfItsPriority() {
+        var store = ActivityStore()
+        store.upsert(Activity(id: "call", priority: 5))
+        store.upsert(Activity(id: "a"))
+        store.upsert(Activity(id: "b"))
+        store.promote("a")
+        #expect(store.activities.map(\.id) == ["call", "a", "b"])
+    }
+
     @Test func dismissRemovesOnlyThatActivity() {
         var store = ActivityStore()
         store.upsert(Activity(id: "a"))
@@ -93,7 +102,7 @@ struct ClientTests {
 }
 
 struct LayoutTests {
-    let hardware = Layout(notch: Notch(width: 179, height: 32, isHardware: true), config: Config())
+    let hardware = Layout(notch: Notch(width: 179, height: 32, isHardware: true, menuBarHeight: 32), config: Config())
     let pill = Layout(notch: Notch(width: 120, height: 32, isHardware: false), config: Config())
 
     @Test func idleIslandIsExactlyTheHardwareNotch() {
@@ -118,6 +127,24 @@ struct LayoutTests {
         #expect(pill.cornerRadius(for: .expanded) == Config().expandedRadius)
     }
 
+    @Test func menuBarBesideTheNotchYieldsWhileTheNotchItselfExpands() {
+        let center: CGFloat = 735
+        #expect(hardware.hoverZone(at: CGPoint(x: 735, y: 10), centerX: center) == .handle)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 89, y: 10), centerX: center) == .handle)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 10), centerX: center) == .menuBar)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 + 140, y: 31), centerX: center) == .menuBar)
+        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 60), centerX: center) == .body)
+    }
+
+    @Test func activeScreenIsTheOneHoldingMostOfTheFrontWindow() {
+        let builtIn = CGRect(x: 0, y: 0, width: 1470, height: 956)
+        let external = CGRect(x: 1470, y: 0, width: 2560, height: 1440)
+        let straddling = CGRect(x: 1300, y: 100, width: 800, height: 600)
+        #expect(Layout.screenIndex(holding: straddling, in: [builtIn, external]) == 1)
+        #expect(Layout.screenIndex(holding: CGRect(x: 10, y: 10, width: 50, height: 50), in: [builtIn, external]) == 0)
+        #expect(Layout.screenIndex(holding: CGRect(x: -900, y: 0, width: 50, height: 50), in: [builtIn, external]) == nil)
+    }
+
     @Test func windowFitsTheWidestIslandPlusTheBubble() {
         let widestCompact = hardware.size(for: .compact, slot: hardware.slot(trailingWidth: .infinity), expandedHeight: 0)
         #expect(hardware.windowSize.width >= widestCompact.width + 2 * (hardware.bubbleDiameter + Layout.bubbleGap))
@@ -136,6 +163,92 @@ struct ConfigTests {
         #expect(throws: DecodingError.self) {
             try Config.decode(Data(#"{"expandedWidth":"wide"}"#.utf8))
         }
+    }
+}
+
+struct ClaudeHookTests {
+    let base: [String: Any] = ["session_id": "1ece7e2b-c6f2", "cwd": "/tmp/nowhere/island"]
+
+    func command(_ event: String, _ extra: [String: Any] = [:]) -> [String: Any]? {
+        ClaudeHook.command(
+            for: base.merging(extra) { $1 }.merging(["hook_event_name": event]) { $1 },
+            owner: 4242
+        )
+    }
+
+    @Test func promptStartsABusyActivityOwnedByTheClaudeProcess() throws {
+        let start = try #require(command("UserPromptSubmit"))
+        #expect(start["op"] as? String == "show")
+        #expect(start["id"] as? String == "claude-1ece7e2b")
+        #expect(start["busy"] as? Bool == true)
+        #expect(start["pid"] as? Int32 == 4242)
+        #expect(start["ttl"] as? Double == ClaudeHook.workingLinger)
+        #expect(start["title"] as? String == "Claude · island")
+    }
+
+    @Test func toolCallsNameTheToolAndWhatItTouches() {
+        let bash: [String: Any] = ["tool_name": "Bash", "tool_input": ["command": "ls", "description": "List files"]]
+        let edit: [String: Any] = ["tool_name": "Edit", "tool_input": ["file_path": "/a/b/Layout.swift"]]
+        let mcp: [String: Any] = ["tool_name": "mcp__hooman-studio__get_task", "tool_input": [:] as [String: Any]]
+        #expect(command("PreToolUse", bash)?["subtitle"] as? String == "Bash · List files")
+        #expect(command("PreToolUse", edit)?["subtitle"] as? String == "Edit · Layout.swift")
+        #expect(command("PreToolUse", mcp)?["subtitle"] as? String == "get_task")
+    }
+
+    @Test func attentionAndDoneAlertButInterruptDoesNot() {
+        #expect(command("Notification", ["message": "Needs permission"])?["alert"] as? Bool == true)
+        #expect(command("Stop")?["alert"] as? Bool == true)
+        #expect(command("Stop")?["busy"] as? Bool == false)
+        #expect(command("Interrupt")?["alert"] == nil)
+        #expect(command("StopFailure")?["subtitle"] as? String == "Stopped on an error")
+    }
+
+    @Test func sessionEndDismissesAndUnknownEventsAreIgnored() {
+        #expect(command("SessionEnd")?["op"] as? String == "dismiss")
+        #expect(command("PreCompact") == nil)
+        #expect(ClaudeHook.command(for: ["hook_event_name": "Stop"], owner: nil) == nil)
+    }
+
+    @Test func projectIsTheRepositoryEvenFromAWorktreeOrSubfolder() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let repository = root.appending(path: "porta-europa")
+        let worktree = root.appending(path: "worktrees/t3-7666bc68")
+        let plain = root.appending(path: "notes")
+        for folder in [repository.appending(path: ".git/worktrees/t3-7666bc68"), worktree.appending(path: "src"), plain] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try "gitdir: \(repository.path)/.git/worktrees/t3-7666bc68\n".write(
+            to: worktree.appending(path: ".git"), atomically: true, encoding: .utf8
+        )
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        #expect(ClaudeHook.project(at: worktree.appending(path: "src").path) == "porta-europa")
+        #expect(ClaudeHook.project(at: repository.path) == "porta-europa")
+        #expect(ClaudeHook.project(at: plain.path) == "notes")
+    }
+}
+
+struct NowPlayingTests {
+    let music = NowPlaying.players[0]
+
+    @Test func playingTrackBecomesALowPriorityActivity() throws {
+        let activity = try #require(NowPlaying.activity(
+            from: ["Player State": "Playing", "Name": "Teardrop", "Artist": "Massive Attack"],
+            player: music
+        ))
+        #expect(activity.title == "Teardrop")
+        #expect(activity.subtitle == "Massive Attack")
+        #expect(activity.icon == "music.note")
+        #expect(activity.priority == -1)
+        #expect(activity.ttl == 0)
+    }
+
+    @Test func pausedTrackLingersThenStoppedTrackDismisses() {
+        let paused = NowPlaying.activity(from: ["Player State": "Paused", "Name": "Teardrop"], player: music)
+        #expect(paused?.icon == "pause.fill")
+        #expect(paused?.ttl == NowPlaying.pausedLinger)
+        #expect(NowPlaying.activity(from: ["Player State": "Stopped", "Name": "Teardrop"], player: music) == nil)
+        #expect(NowPlaying.activity(from: ["Player State": "Playing"], player: music) == nil)
     }
 }
 

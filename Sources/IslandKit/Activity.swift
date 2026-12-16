@@ -13,6 +13,7 @@ struct Activity: Codable, Equatable, Sendable {
     var ttl: Double?
     var alert: Bool?
     var open: String?
+    var pid: Int32?
 
     func merged(with change: Activity) -> Activity {
         Activity(
@@ -27,7 +28,8 @@ struct Activity: Codable, Equatable, Sendable {
             priority: change.priority ?? priority,
             ttl: change.ttl ?? ttl,
             alert: change.alert ?? alert,
-            open: change.open ?? open
+            open: change.open ?? open,
+            pid: change.pid ?? pid
         )
     }
 }

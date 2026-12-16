@@ -8,23 +8,34 @@ enum Presentation: Int, Comparable {
     }
 }
 
+enum HoverZone {
+    case handle, menuBar, body
+}
+
 struct Notch: Equatable {
     var width: CGFloat
     var height: CGFloat
     var isHardware: Bool
+    var menuBarHeight: CGFloat = 0
 }
 
 extension Notch {
     @MainActor
     init(screen: NSScreen, config: Config) {
         guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
-            self.init(width: config.pillWidth, height: config.pillHeight, isHardware: false)
+            self.init(
+                width: config.pillWidth,
+                height: config.pillHeight,
+                isHardware: false,
+                menuBarHeight: NSStatusBar.system.thickness
+            )
             return
         }
         self.init(
             width: screen.frame.width - left.width - right.width,
             height: screen.safeAreaInsets.top,
-            isHardware: true
+            isHardware: true,
+            menuBarHeight: screen.safeAreaInsets.top
         )
     }
 }
@@ -57,6 +68,11 @@ struct Layout: Equatable {
         }
     }
 
+    func hoverZone(at point: CGPoint, centerX: CGFloat) -> HoverZone {
+        guard point.y < notch.menuBarHeight else { return .body }
+        return abs(point.x - centerX) <= notch.width / 2 ? .handle : .menuBar
+    }
+
     func cornerRadius(for presentation: Presentation) -> CGFloat {
         switch presentation {
         case .expanded: config.expandedRadius
@@ -64,6 +80,15 @@ struct Layout: Equatable {
         case .idle: config.notchRadius
         case .compact: config.compactRadius
         }
+    }
+
+    static func screenIndex(holding window: CGRect, in screens: [CGRect]) -> Int? {
+        let overlaps = screens.map { screen in
+            let shared = screen.intersection(window)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        guard let largest = overlaps.max(), largest > 0 else { return nil }
+        return overlaps.firstIndex(of: largest)
     }
 
     var windowSize: CGSize {

@@ -13,6 +13,9 @@ struct Config: Codable, Equatable {
     var hoverDelay = 0.1
     var alertDuration = 3.0
     var haptics = true
+    var showSecondary = true
+    var followActiveScreen = true
+    var nowPlaying = true
     var pillWidth: CGFloat = 120
     var pillHeight: CGFloat = 32
     var pillTopInset: CGFloat = 6

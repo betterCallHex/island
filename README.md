@@ -19,7 +19,7 @@ AppKit and Core Animation only: no SwiftUI, no timers, no polling. Spring animat
 make install   # builds Island.app into ~/Applications, links ~/.local/bin/island, launches it
 ```
 
-To start it at login, add Island.app under System Settings → General → Login Items.
+Island does not add itself to your login items. To start it at login, add `~/Applications/Island.app` under System Settings → General → Login Items.
 
 ## Use
 
@@ -35,26 +35,34 @@ The presentations follow iOS Live Activities:
 - **Minimal**: a second activity splits off as a detached bubble.
 - **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`.
 
-On a display without a notch the island floats as a capsule below the top edge.
+An alert brings its activity to the front, so the island expands on the activity that needs you. The island follows the display of the frontmost window; on a display without a notch it floats as a capsule below the top edge. The island never blocks the menu bar: when the pointer reaches the menus or status items it covers, it pulls back into the notch and returns once the pointer leaves. Hovering the notch itself expands it. `"showSecondary": false` hides the bubble altogether.
 
-## Agents
+## Now Playing
 
-`examples/claude-code.sh` turns Claude Code hooks into a live activity: a spinner while it works, the tool it is running, an alert when it needs you, a check when it is done. Add to `~/.claude/settings.json`, with the script's absolute path:
+Music and Spotify announce every track change with a system notification, so Island shows the playing track at no cost while idle. It sits behind your other activities (priority -1), shows a pause icon for 5 minutes after you pause, and a click opens the player. `"nowPlaying": false` turns it off.
+
+## Claude Code
+
+`island claude` reads a Claude Code hook's JSON on stdin and shows the session as a live activity: a spinner with the tool and what it touches while Claude works, an alert when it needs you, a check when it is done. The activity names the repository, worktrees included, and disappears when the Claude process exits, so a crashed or killed session never leaves a spinner behind. It always exits 0 and prints nothing, so a closed Island costs the hook nothing but its 12 ms start.
 
 ```json
 {
   "hooks": {
-    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "/path/to/examples/claude-code.sh start" }] }],
-    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "/path/to/examples/claude-code.sh tool" }] }],
-    "Notification": [{ "hooks": [{ "type": "command", "command": "/path/to/examples/claude-code.sh attention" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "/path/to/examples/claude-code.sh stop" }] }],
-    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "/path/to/examples/claude-code.sh end" }] }]
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }],
+    "PreToolUse": [{ "matcher": "*", "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "timeout": 2 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "~/.local/bin/island claude", "async": true }] }]
   }
 }
 ```
 
-Any other tool talks to the same socket: `island <op> key=value…`, or newline-delimited JSON piped into `island -`.
+`PreToolUse` runs in step with Claude so a late tool update can never land after `Stop` and restart the spinner.
+
+Any other tool talks to the same socket: `island <op> key=value…`, or newline-delimited JSON piped into `island -`. Pass `pid=<process>` to tie an activity to a process's lifetime.
 
 ## Config
 
-`~/.config/island/config.json` takes any subset of the keys in [`Config.swift`](Sources/IslandKit/Config.swift) (sizes, corner radii, spring response and damping, hover delay, haptics). Apply with `island reload`.
+`~/.config/island/config.json` takes any subset of the keys in [`Config.swift`](Sources/IslandKit/Config.swift) (sizes, corner radii, spring response and damping, hover delay, haptics, `showSecondary`, `followActiveScreen`, `nowPlaying`). Apply with `island reload`.

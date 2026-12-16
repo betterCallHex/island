@@ -8,13 +8,11 @@ struct IslandState {
 
 @MainActor
 final class IslandView: NSView {
-    enum Target { case island, bubble }
-
     private static let earRadius: CGFloat = 6
     private static let bubbleIconBox = CGSize(width: 16, height: 16)
 
-    var onHover: (Bool) -> Void = { _ in }
-    var onClick: (Target) -> Void = { _ in }
+    var onHover: (HoverZone?) -> Void = { _ in }
+    var onClick: () -> Void = {}
 
     private let body = CALayer()
     private let leftEar = CAShapeLayer()
@@ -24,8 +22,10 @@ final class IslandView: NSView {
     private let compact = CompactContent()
     private let expanded = ExpandedContent()
     private var presentation = Presentation.idle
-    private var islandRect = CGRect.zero
-    private var bubbleRect: CGRect?
+    private var layout: Layout?
+    private var centerX: CGFloat = 0
+    private var footprint = CGRect.zero
+    private var zone: HoverZone?
     private var hoverArea: NSTrackingArea?
 
     private let canvas = CALayer()
@@ -44,13 +44,15 @@ final class IslandView: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-    override func mouseEntered(with event: NSEvent) { onHover(true) }
+    override func mouseEntered(with event: NSEvent) { track(event) }
 
-    override func mouseExited(with event: NSEvent) { onHover(false) }
+    override func mouseMoved(with event: NSEvent) { track(event) }
+
+    override func mouseExited(with event: NSEvent) { enter(nil) }
 
     override func mouseUp(with event: NSEvent) {
-        let point = flipped(convert(event.locationInWindow, from: nil))
-        onClick(bubbleRect?.contains(point) == true ? .bubble : .island)
+        guard zone == .handle || zone == .body else { return }
+        onClick()
     }
 
     override func setFrameSize(_ size: NSSize) {
@@ -65,10 +67,9 @@ final class IslandView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = bubbleRect.map { islandRect.union($0) } ?? islandRect
         let tracking = NSTrackingArea(
-            rect: flipped(area),
-            options: [.mouseEnteredAndExited, .activeAlways],
+            rect: flipped(footprint),
+            options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways],
             owner: self
         )
         addTrackingArea(tracking)
@@ -97,17 +98,36 @@ final class IslandView: NSView {
         compact.layout(size: compactSize, motion: motion)
         reveal(compact.group, state.presentation == .compact, hiddenScale: 1.2, motion: motion)
         reveal(expanded.group, state.presentation == .expanded, hiddenScale: 0.85, motion: motion)
-        placeBubble(
+        let bubbleSlot = placeBubble(
             visible: state.presentation == .compact && state.secondary != nil,
             islandSize: size,
+            compactWidth: compactSize.width,
             anchor: anchor,
             layout: layout,
             motion: motion
         )
         CATransaction.commit()
 
-        islandRect = CGRect(x: anchor.x - size.width / 2, y: anchor.y, width: size.width, height: size.height)
+        self.layout = layout
+        centerX = anchor.x
+        let island = CGRect(x: anchor.x - size.width / 2, y: anchor.y, width: size.width, height: size.height)
+        let compactSlot = CGRect(x: anchor.x - compactSize.width / 2, y: anchor.y, width: compactSize.width, height: compactSize.height)
+        footprint = [state.primary == nil ? nil : compactSlot, state.secondary == nil ? nil : bubbleSlot]
+            .compactMap { $0 }
+            .reduce(island) { $0.union($1) }
         updateTrackingAreas()
+    }
+
+    private func track(_ event: NSEvent) {
+        guard let layout else { return }
+        let point = flipped(convert(event.locationInWindow, from: nil))
+        enter(layout.hoverZone(at: point, centerX: centerX))
+    }
+
+    private func enter(_ next: HoverZone?) {
+        guard next != zone else { return }
+        zone = next
+        onHover(next)
     }
 
     private func buildLayers(in root: CALayer) {
@@ -183,7 +203,14 @@ final class IslandView: NSView {
         group.spring("filters.blur.inputRadius", to: visible ? 0 : 8, motion.fade)
     }
 
-    private func placeBubble(visible: Bool, islandSize: CGSize, anchor: CGPoint, layout: Layout, motion: Motion) {
+    private func placeBubble(
+        visible: Bool,
+        islandSize: CGSize,
+        compactWidth: CGFloat,
+        anchor: CGPoint,
+        layout: Layout,
+        motion: Motion
+    ) -> CGRect {
         let diameter = layout.bubbleDiameter
         let edge = anchor.x + islandSize.width / 2
         let centerX = visible ? edge + Layout.bubbleGap + diameter / 2 : edge - diameter / 2
@@ -193,9 +220,8 @@ final class IslandView: NSView {
         bubble.spring(position: CGPoint(x: centerX, y: anchor.y + diameter / 2), motion.shape)
         bubble.spring(opacity: visible ? 1 : 0, motion.fade)
         bubble.spring("transform.scale", to: visible ? 1 : 0.4, motion.shape)
-        bubbleRect = visible
-            ? CGRect(x: centerX - diameter / 2, y: anchor.y, width: diameter, height: diameter)
-            : nil
+        let visibleMinX = anchor.x + compactWidth / 2 + Layout.bubbleGap
+        return CGRect(x: visibleMinX, y: anchor.y, width: diameter, height: diameter)
     }
 
     private func flipped(_ rect: CGRect) -> CGRect {

@@ -1,4 +1,5 @@
 APP := build/Island.app
+TESTING_PLUGINS := $(wildcard /Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing)
 
 .PHONY: app install test run clean
 
@@ -20,7 +21,7 @@ run: app
 	open -g $(APP)
 
 test:
-	swift test
+	swift test $(if $(TESTING_PLUGINS),-Xswiftc -plugin-path -Xswiftc $(TESTING_PLUGINS))
 
 clean:
 	rm -rf .build build

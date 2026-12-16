@@ -18,6 +18,11 @@ struct ActivityStore {
         activities[index] = updated
     }
 
+    mutating func promote(_ id: String) {
+        guard let index = activities.firstIndex(where: { $0.id == id }) else { return }
+        insert(activities.remove(at: index))
+    }
+
     mutating func remove(_ id: String) {
         activities.removeAll { $0.id == id }
     }

@@ -5,6 +5,7 @@ public enum Client {
     island                          run the island (normally launched as Island.app)
     island <op> [key=value ...]     send one command
     island -                        stream newline-delimited JSON commands from stdin
+    island claude                   Claude Code hook: reads the hook's JSON on stdin, always exits 0
 
     ops:  show     upsert an activity by id; fields merge into the existing one
           dismiss  id=<id>
@@ -27,6 +28,7 @@ public enum Client {
       ttl       seconds until auto-dismiss; 0 cancels a pending one
       alert     true expands briefly, like an iOS Live Activity alert
       open      URL or path opened on click
+      pid       process that owns the activity; it is dismissed when that process exits
       An empty value ("subtitle=") clears that field.
 
     examples:
@@ -36,7 +38,7 @@ public enum Client {
       echo '{"op":"show","id":"x","title":"Hi"}' | island -
     """
 
-    private static let numberFields: Set = ["progress", "ttl", "priority"]
+    private static let numberFields: Set = ["progress", "ttl", "priority", "pid"]
     private static let flagFields: Set = ["busy", "alert"]
 
     public static func run(_ arguments: [String]) -> Int32 {
@@ -44,6 +46,7 @@ public enum Client {
             print(usage)
             return 0
         }
+        guard arguments != ["claude"] else { return ClaudeHook.run() }
         let line = arguments == ["-"] ? nil : command(from: arguments)
         if arguments != ["-"], line == nil {
             FileHandle.standardError.write(Data((usage + "\n").utf8))
@@ -74,10 +77,14 @@ public enum Client {
         return value
     }
 
-    private static func send(_ line: Data, to socket: Int32) -> Int32 {
+    static func exchange(_ line: Data, over socket: Int32) -> Data {
         write(line + Data("\n".utf8), to: socket)
         shutdown(socket, SHUT_WR)
-        let reply = readAll(socket)
+        return readAll(socket)
+    }
+
+    private static func send(_ line: Data, to socket: Int32) -> Int32 {
+        let reply = exchange(line, over: socket)
         FileHandle.standardOutput.write(reply)
         let ok = (try? JSONSerialization.jsonObject(with: reply) as? [String: Any])?["ok"] as? Bool
         return ok == true ? 0 : 1

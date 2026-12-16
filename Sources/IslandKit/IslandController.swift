@@ -9,9 +9,13 @@ final class IslandController {
     private let panel = IslandController.makePanel()
     private var server: SocketServer?
     private var expiries: [String: DispatchWorkItem] = [:]
+    private var owners: [String: any DispatchSourceProcess] = [:]
+    private var nowPlaying: NowPlaying?
+    private var placedScreen: CGRect?
     private var pendingHover: DispatchWorkItem?
     private var alertEnd: DispatchWorkItem?
     private var isHovering = false
+    private var isYielding = false
     private var isAlerting = false
     private var isPinned = false
     private var shown = Presentation.idle
@@ -20,8 +24,9 @@ final class IslandController {
         config = (try? Config.load(from: Paths.config)) ?? Config()
         layout = Layout(notch: Notch(width: 0, height: 0, isHardware: false), config: config)
         panel.contentView = view
-        view.onHover = { [weak self] inside in self?.hoverChanged(inside) }
-        view.onClick = { [weak self] target in self?.clicked(target) }
+        view.onHover = { [weak self] zone in self?.hoverChanged(zone) }
+        view.onClick = { [weak self] in self?.clicked() }
+        nowPlaying = NowPlaying { [weak self] activity in self?.nowPlayingChanged(activity) }
     }
 
     func start() throws {
@@ -38,6 +43,14 @@ final class IslandController {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.placeAndRender() }
         }
+        NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.followActiveScreen() }
+        }
+        applyProviders()
         placeAndRender()
         panel.orderFrontRegardless()
     }
@@ -77,6 +90,9 @@ final class IslandController {
 
     private func show(_ change: Activity) {
         store.upsert(change)
+        if let pid = change.pid {
+            watchOwner(of: change.id, pid: pid)
+        }
         if change.ttl != nil {
             expiries.removeValue(forKey: change.id)?.cancel()
         }
@@ -86,7 +102,8 @@ final class IslandController {
                 self?.render()
             }
         }
-        guard change.alert == true else { return }
+        guard change.alert == true, store.activities.contains(where: { $0.id == change.id }) else { return }
+        store.promote(change.id)
         isAlerting = true
         alertEnd?.cancel()
         alertEnd = schedule(after: config.alertDuration) { [weak self] in
@@ -95,16 +112,54 @@ final class IslandController {
         }
     }
 
+    private func watchOwner(of id: String, pid: Int32) {
+        guard owners[id]?.handle != pid else { return }
+        owners.removeValue(forKey: id)?.cancel()
+        guard kill(pid, 0) == 0 else {
+            dismiss(id)
+            return
+        }
+        let exit = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        exit.setEventHandler { [weak self] in
+            MainActor.assumeIsolated {
+                self?.dismiss(id)
+                self?.render()
+            }
+        }
+        exit.resume()
+        owners[id] = exit
+    }
+
     private func dismiss(_ id: String) {
         store.remove(id)
         expiries.removeValue(forKey: id)?.cancel()
+        owners.removeValue(forKey: id)?.cancel()
     }
 
     private func clear() {
-        store.removeAll()
-        expiries.values.forEach { $0.cancel() }
-        expiries.removeAll()
+        for id in store.activities.map(\.id) {
+            dismiss(id)
+        }
         isPinned = false
+    }
+
+    private func nowPlayingChanged(_ activity: Activity?) {
+        guard let activity else {
+            dismiss(NowPlaying.id)
+            render()
+            return
+        }
+        show(activity)
+        render()
+    }
+
+    private func applyProviders() {
+        guard config.nowPlaying else {
+            nowPlaying?.stop()
+            dismiss(NowPlaying.id)
+            return
+        }
+        nowPlaying?.start()
     }
 
     private func reload() -> Reply {
@@ -113,12 +168,13 @@ final class IslandController {
         } catch {
             return .failure("config.json: \(Self.describe(error))")
         }
+        applyProviders()
         placeAndRender()
         return Reply()
     }
 
     private var presentation: Presentation {
-        guard store.primary != nil else { return .idle }
+        guard store.primary != nil, !isYielding else { return .idle }
         return isHovering || isAlerting || isPinned ? .expanded : .compact
     }
 
@@ -127,17 +183,27 @@ final class IslandController {
         if next == .expanded, shown != .expanded, isHovering, config.haptics {
             NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
-        let motion = Motion.between(shown, next, config: config)
+        let motion = isYielding ? Motion.yield : Motion.between(shown, next, config: config)
         shown = next
         view.render(
-            IslandState(presentation: next, primary: store.primary, secondary: store.secondary),
+            IslandState(
+                presentation: next,
+                primary: store.primary,
+                secondary: config.showSecondary ? store.secondary : nil
+            ),
             layout: layout,
             motion: motion
         )
     }
 
+    private func followActiveScreen() {
+        guard config.followActiveScreen, preferredScreen()?.frame != placedScreen else { return }
+        placeAndRender()
+    }
+
     private func placeAndRender() {
-        guard let screen = Self.preferredScreen() else { return }
+        guard let screen = preferredScreen() else { return }
+        placedScreen = screen.frame
         layout = Layout(notch: Notch(screen: screen, config: config), config: config)
         let size = layout.windowSize
         panel.setFrame(
@@ -147,23 +213,25 @@ final class IslandController {
         render()
     }
 
-    private func hoverChanged(_ inside: Bool) {
+    private func hoverChanged(_ zone: HoverZone?) {
         pendingHover?.cancel()
-        guard inside else {
+        isYielding = zone == .menuBar
+        switch zone {
+        case .handle where config.hoverToExpand && store.primary != nil && !isHovering:
+            pendingHover = schedule(after: config.hoverDelay) { [weak self] in
+                self?.isHovering = true
+                self?.render()
+            }
+        case .menuBar, nil:
             isHovering = false
-            render()
-            return
+        case .handle, .body:
+            break
         }
-        guard config.hoverToExpand, store.primary != nil else { return }
-        pendingHover = schedule(after: config.hoverDelay) { [weak self] in
-            self?.isHovering = true
-            self?.render()
-        }
+        render()
     }
 
-    private func clicked(_ target: IslandView.Target) {
-        let activity = target == .bubble ? store.secondary : store.primary
-        guard let destination = activity?.open?.nonEmpty else {
+    private func clicked() {
+        guard let destination = store.primary?.open?.nonEmpty else {
             isPinned.toggle()
             render()
             return
@@ -180,8 +248,28 @@ final class IslandController {
         return work
     }
 
-    private static func preferredScreen() -> NSScreen? {
-        NSScreen.screens.first { $0.auxiliaryTopLeftArea != nil } ?? NSScreen.main ?? NSScreen.screens.first
+    private func preferredScreen() -> NSScreen? {
+        let screens = NSScreen.screens
+        if config.followActiveScreen,
+           let window = Self.frontmostWindowFrame(primaryHeight: screens.first?.frame.height ?? 0),
+           let index = Layout.screenIndex(holding: window, in: screens.map(\.frame)) {
+            return screens[index]
+        }
+        return screens.first { $0.auxiliaryTopLeftArea != nil } ?? NSScreen.main ?? screens.first
+    }
+
+    private static func frontmostWindowFrame(primaryHeight: CGFloat) -> CGRect? {
+        guard let owner = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]]
+        else { return nil }
+        let front = windows.first {
+            $0[kCGWindowOwnerPID as String] as? pid_t == owner && $0[kCGWindowLayer as String] as? Int == 0
+        }
+        guard let bounds = front?[kCGWindowBounds as String] as? NSDictionary,
+              let topLeft = CGRect(dictionaryRepresentation: bounds)
+        else { return nil }
+        return CGRect(x: topLeft.minX, y: primaryHeight - topLeft.maxY, width: topLeft.width, height: topLeft.height)
     }
 
     private static func makePanel() -> NSPanel {
