@@ -66,6 +66,15 @@ struct Layout: Equatable {
         }
     }
 
+    static func screenIndex(holding window: CGRect, in screens: [CGRect]) -> Int? {
+        let overlaps = screens.map { screen in
+            let shared = screen.intersection(window)
+            return shared.isNull ? 0 : shared.width * shared.height
+        }
+        guard let largest = overlaps.max(), largest > 0 else { return nil }
+        return overlaps.firstIndex(of: largest)
+    }
+
     var windowSize: CGSize {
         let widest = max(config.expandedWidth, notch.width + 2 * slot(trailingWidth: .infinity))
         return CGSize(width: widest + 2 * (bubbleDiameter + Self.bubbleGap) + 40, height: 260)

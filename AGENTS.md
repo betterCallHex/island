@@ -8,8 +8,10 @@
 - `IslandView.swift`: the layer tree. `body` is the black shape, `leftEar`/`rightEar` are the concave flares joining the screen edge, `bubble` is the minimal presentation, and two content groups crossfade with blur.
 - `Content.swift`: the compact and expanded layouts.
 - `Motion.swift`: springs in Apple's response/damping terms, plus the layer helpers that animate with them.
-- `IslandController.swift`: state (hover, alert, pin, ttl) and command handling.
+- `IslandController.swift`: state (hover, alert, pin, ttl, owner process exit, active screen) and command handling.
 - `SocketServer.swift`, `UnixSocket.swift`, `Client.swift`: newline-delimited JSON over `~/.config/island/island.sock`.
+- `ClaudeHook.swift`: `island claude`, which turns a Claude Code hook payload into one socket command.
+- `NowPlaying.swift`: the Music and Spotify provider, fed by their distributed notifications.
 
 ## Rules that keep it fast
 
@@ -21,6 +23,6 @@
 
 ## Verify
 
-- `make test`. If Swift Testing reports `plugin for module 'TestingMacros' not found`, rerun it; that is a Command Line Tools flake.
+- `make test`, not bare `swift test`: under Command Line Tools the Swift Testing macros live in `plugins/testing`, which the Makefile adds to the compiler's plugin path.
 - `make run`, drive it with `.build/release/island show …`, and capture only the island window with `screencapture -x -o -l <window id>`. The window id is listed by `CGWindowListCopyWindowInfo` under owner `Island`.
 - `footprint $(pgrep -x island)` stays near 12 MB, and `ps -o time= -p $(pgrep -x island)` does not advance at rest.
