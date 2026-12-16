@@ -5,8 +5,8 @@
 - `Activity.swift`: the wire model (`Activity`, `Command`, `Reply`). A new field goes here, into `merged(with:)`, into `Client.usage` (plus its typed-key set if it is a number or flag), and into `Content.swift`.
 - `ActivityStore.swift`: ordering. Higher priority first, newest first within a priority, and updates keep their place.
 - `Layout.swift`: pure geometry derived from the notch.
-- `IslandView.swift`: the layer tree. `body` is the black shape, `leftEar`/`rightEar` are the concave flares joining the screen edge, `bubble` is the minimal presentation, and two content groups crossfade with blur.
-- `Content.swift`: the compact and expanded layouts.
+- `IslandView.swift`: the layer tree. `body` is the black shape (its outline can grow on one side only, for the minimal presentation), `leftEar`/`rightEar` are the concave flares joining the screen edge, `bubble` is the detached minimal presentation, and two content groups crossfade with blur. `settle` drops the blur filters and hides invisible layers once the springs come to rest.
+- `Content.swift`: the compact/minimal and expanded layouts.
 - `Motion.swift`: springs in Apple's response/damping terms, plus the layer helpers that animate with them.
 - `IslandController.swift`: state (hover zone, menu bar yield, alert, pin, ttl, owner process exit, active screen) and command handling.
 - `SocketServer.swift`, `UnixSocket.swift`, `Client.swift`: newline-delimited JSON over `~/.config/island/island.sock`.

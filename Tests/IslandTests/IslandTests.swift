@@ -106,14 +106,27 @@ struct LayoutTests {
     let pill = Layout(notch: Notch(width: 120, height: 32, isHardware: false), config: Config())
 
     @Test func idleIslandIsExactlyTheHardwareNotch() {
-        #expect(hardware.size(for: .idle, slot: 50, expandedHeight: 100) == CGSize(width: 179, height: 32))
+        #expect(hardware.frame(for: .idle) == CGRect(x: -89.5, y: 0, width: 179, height: 32))
         #expect(hardware.topInset == 0)
     }
 
     @Test func compactGrowsSymmetricallyAroundTheNotch() {
         let slot = hardware.slot(trailingWidth: 30)
         #expect(slot == 50)
-        #expect(hardware.size(for: .compact, slot: slot, expandedHeight: 0) == CGSize(width: 279, height: 32))
+        #expect(hardware.frame(for: .compact, slot: slot) == CGRect(x: -139.5, y: 0, width: 279, height: 32))
+    }
+
+    @Test func minimalIsAttachedToTheLeadingSideOnly() {
+        let minimal = hardware.frame(for: .minimal)
+        #expect(minimal.maxX == 179 / 2)
+        #expect(minimal.minX == -179 / 2 - 32)
+        #expect(minimal.height == 32)
+    }
+
+    @Test func presentationsGrowInTheirIOSOrder() {
+        #expect(Presentation.idle < .minimal)
+        #expect(Presentation.minimal < .compact)
+        #expect(Presentation.compact < .expanded)
     }
 
     @Test func slotNeverShrinksBelowTheIconAndCapsLongText() {
@@ -121,10 +134,29 @@ struct LayoutTests {
         #expect(hardware.slot(trailingWidth: 500) == Layout.maximumTrailingWidth + 2 * Layout.slotPadding)
     }
 
+    @Test func compactAndMinimalAreCapsulesAndExpandedIsConcentric() {
+        #expect(hardware.cornerRadius(for: .compact, height: 32) == 16)
+        #expect(hardware.cornerRadius(for: .minimal, height: 32) == 16)
+        #expect(hardware.cornerRadius(for: .idle, height: 32) == Config().notchRadius)
+        #expect(hardware.cornerRadius(for: .expanded, height: 84) == 42)
+        #expect(hardware.cornerRadius(for: .expanded, height: 160) == 44)
+        var square = Config()
+        square.compactRadius = 10
+        #expect(Layout(notch: hardware.notch, config: square).cornerRadius(for: .compact, height: 32) == 10)
+    }
+
+    @Test func expandedLeavesRoomBesideTheCameraForTheIconAndTheValue() {
+        #expect(hardware.expandedWidth(trailingWidth: 0) == Config().expandedWidth)
+        let wide = hardware.expandedWidth(trailingWidth: 200)
+        let side = Layout.expandedMargin + Layout.expandedGap + Layout.maximumExpandedTrailingWidth
+        #expect(wide == 179 + 2 * side)
+    }
+
     @Test func pillFloatsBelowTheMenuBarEdgeAsACapsule() {
         #expect(pill.topInset == 6)
-        #expect(pill.cornerRadius(for: .compact) == 16)
-        #expect(pill.cornerRadius(for: .expanded) == Config().expandedRadius)
+        #expect(pill.frame(for: .idle) == CGRect(x: -16, y: 0, width: 32, height: 32))
+        #expect(pill.cornerRadius(for: .idle, height: 32) == 16)
+        #expect(pill.cornerRadius(for: .compact, height: 32) == 16)
     }
 
     @Test func menuBarBesideTheNotchYieldsWhileTheNotchItselfExpands() {
@@ -146,8 +178,9 @@ struct LayoutTests {
     }
 
     @Test func windowFitsTheWidestIslandPlusTheBubble() {
-        let widestCompact = hardware.size(for: .compact, slot: hardware.slot(trailingWidth: .infinity), expandedHeight: 0)
+        let widestCompact = hardware.frame(for: .compact, slot: hardware.slot(trailingWidth: .infinity))
         #expect(hardware.windowSize.width >= widestCompact.width + 2 * (hardware.bubbleDiameter + Layout.bubbleGap))
+        #expect(hardware.windowSize.width >= hardware.expandedWidth(trailingWidth: .infinity))
     }
 }
 

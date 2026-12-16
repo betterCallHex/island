@@ -41,16 +41,23 @@ final class Label {
         layer.isWrapped = false
     }
 
+    private var shown: NSAttributedString?
+
+    /// Unchanged text is never laid out or rasterized again, so a stream of updates that only
+    /// touch other fields costs nothing here.
     func show(_ text: String?, font: NSFont, color: NSColor, scale: CGFloat) {
         guard let text = text?.nonEmpty else {
             layer.isHidden = true
             width = 0
+            shown = nil
             return
         }
         let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+        layer.isHidden = false
+        guard attributed != shown || layer.contentsScale != scale else { return }
+        shown = attributed
         layer.string = attributed
         layer.contentsScale = scale
-        layer.isHidden = false
         width = ceil(attributed.size().width)
         layer.bounds.size = CGSize(width: width, height: ceil(font.ascender - font.descender + font.leading))
     }
