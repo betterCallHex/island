@@ -127,8 +127,8 @@ struct LayoutTests {
 
     @Test func minimalIsAttachedToTheLeadingSideOnly() {
         let minimal = hardware.frame(for: .minimal)
-        #expect(minimal.maxX == 179 / 2)
-        #expect(minimal.minX == -179 / 2 - hardware.minimalWidth)
+        #expect(minimal.maxX == 89.5)
+        #expect(minimal.minX == -89.5 - hardware.minimalWidth)
         #expect(minimal.height == 32)
     }
 
