@@ -56,11 +56,15 @@ final class IslandView: NSView {
 
     override func mouseExited(with event: NSEvent) { enter(nil) }
 
+    override func mouseDown(with event: NSEvent) {
+        guard zone == .island, let hit = hit(event), let control = hit.control else { return }
+        pressing(control, in: hit.id)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        pressing(nil, in: nil)
         guard zone == .island else { return }
-        let point = flipped(convert(event.locationInWindow, from: nil))
-        let inBody = CGPoint(x: point.x - anchor.x, y: point.y - anchor.y)
-        guard presentation == .expanded, let hit = expanded.hit(at: inBody) else {
+        guard let hit = hit(event) else {
             onClick(nil)
             return
         }
@@ -69,6 +73,19 @@ final class IslandView: NSView {
             return
         }
         onControl(control)
+    }
+
+    private func hit(_ event: NSEvent) -> (id: String, control: MediaControl?)? {
+        guard presentation == .expanded else { return nil }
+        let point = flipped(convert(event.locationInWindow, from: nil))
+        return expanded.hit(at: CGPoint(x: point.x - anchor.x, y: point.y - anchor.y))
+    }
+
+    private func pressing(_ control: MediaControl?, in id: String?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        expanded.press(control, in: id)
+        CATransaction.commit()
     }
 
     override func viewDidChangeEffectiveAppearance() {

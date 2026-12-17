@@ -66,9 +66,9 @@ extension Notch {
 }
 
 /// Compact geometry follows the iOS Dynamic Island, which the HIG gives as the Mac menu bar's
-/// Live Activity spec, scaled from its 37 pt camera to the notch. Type and the expanded rows use
-/// the macOS text styles (Headline 13, Callout 12, Subheadline 11) and a 14 pt margin
-/// concentric with the corners: https://developer.apple.com/design/human-interface-guidelines/live-activities
+/// Live Activity spec, scaled from its 37 pt camera to the notch. The expanded rows are one line
+/// each in the macOS 13 pt text style, inside a 14 pt margin concentric with the corners:
+/// https://developer.apple.com/design/human-interface-guidelines/live-activities
 struct Layout: Equatable {
     static let compactIcon: CGFloat = 20
     static let compactTextPad: CGFloat = 8
@@ -82,27 +82,23 @@ struct Layout: Equatable {
     static let keyline: CGFloat = 1
 
     static let margin: CGFloat = 14
-    static let art: CGFloat = 38
-    static let artRadius: CGFloat = 8 / 38
-    static let glyph: CGFloat = 24
-    static let leadingBox: CGFloat = 38
+    static let art: CGFloat = 26
+    static let artRadius: CGFloat = 6 / 26
+    static let glyph: CGFloat = 18
+    static let leadingBox: CGFloat = 26
     static let textGap: CGFloat = 10
+    static let subtitleGap: CGFloat = 6
+    static let shortestSubtitle: CGFloat = 40
     static let belowNotch: CGFloat = 6
-    static let rowGap: CGFloat = 12
-    static let expandedRing: CGFloat = 18
-    static let expandedRingLine: CGFloat = 2.5
-    static let expandedWave = CGSize(width: 20, height: 14)
-    static let expandedWaveBar: CGFloat = 2.2
-    static let barHeight: CGFloat = 4
-    static let barGap: CGFloat = 10
-    static let timeGap: CGFloat = 8
-    static let timeHeight: CGFloat = 13
-    static let controlsGap: CGFloat = 4
-    static let controlsHeight: CGFloat = 30
-    static let controlSpacing: CGFloat = 52
+    static let rowHeight: CGFloat = 26
+    static let rowGap: CGFloat = 8
+    static let expandedRing: CGFloat = 16
+    static let expandedRingLine: CGFloat = 2.2
+    static let expandedWave = CGSize(width: 18, height: 12)
+    static let expandedWaveBar: CGFloat = 2
+    static let controlWidth: CGFloat = 32
     static let maximumExpandedTrailingWidth: CGFloat = 96
     static let maximumRows = 5
-    static let nowPlayingRow = leadingBox + barGap + timeHeight + controlsGap + controlsHeight
 
     var notch: Notch
     var config: Config
@@ -150,6 +146,18 @@ struct Layout: Equatable {
         }
     }
 
+    /// The activities the expanded list has room for, front first. The one `kept` (Now Playing,
+    /// at the lowest priority) takes the last line rather than fall off a full list with its
+    /// controls.
+    static func rows(_ activities: [Activity], keeping kept: String?) -> [Activity] {
+        var shown = Array(activities.prefix(maximumRows))
+        guard let kept, shown.count == maximumRows, !shown.contains(where: { $0.id == kept }),
+              let activity = activities.first(where: { $0.id == kept })
+        else { return shown }
+        shown[shown.count - 1] = activity
+        return shown
+    }
+
     /// `island` is the shape on screen now, in the same top-down coordinates as `point`. A
     /// pointer that reaches the island along the menu bar is after a menu it covers, so it stays
     /// in the menu bar; one that comes up from below is after the island.
@@ -178,8 +186,7 @@ struct Layout: Equatable {
 
     var windowSize: CGSize {
         let widest = max(expandedWidth, notch.width + 2 * Self.maximumCompactSide)
-        let others = CGFloat(Self.maximumRows - 1)
-        let rows = Self.nowPlayingRow + others * (Self.leadingBox + Self.barGap + Self.barHeight + Self.rowGap)
+        let rows = CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowGap) - Self.rowGap
         return CGSize(width: widest + 40, height: topInset + notch.height + Self.belowNotch + rows + Self.margin + 20)
     }
 }

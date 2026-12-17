@@ -2,8 +2,8 @@ import AppKit
 
 /// Music and Spotify announce every play, pause and track change with a distributed
 /// notification, so the playing track costs nothing while idle. The notification carries the
-/// title, artist and length (Spotify also the position); the album art, and Music's position,
-/// are asked of the player once per notification through `osascript`, off the main thread.
+/// title and artist; the album art is asked of the player once per track through `osascript`,
+/// off the main thread.
 @MainActor
 final class NowPlaying {
     struct Player: Sendable {
@@ -11,13 +11,30 @@ final class NowPlaying {
         var tint: String
         var app: String
         var name: String
+        var bundleIdentifier: String
+        /// The event class of its scripting dictionary's transport commands (`sdef`).
+        var suite: String
     }
 
     nonisolated static let id = "now-playing"
     nonisolated static let pausedLinger = 300.0
     nonisolated static let players = [
-        Player(notification: "com.apple.Music.playerInfo", tint: "pink", app: "/System/Applications/Music.app", name: "Music"),
-        Player(notification: "com.spotify.client.PlaybackStateChanged", tint: "green", app: "/Applications/Spotify.app", name: "Spotify"),
+        Player(
+            notification: "com.apple.Music.playerInfo",
+            tint: "pink",
+            app: "/System/Applications/Music.app",
+            name: "Music",
+            bundleIdentifier: "com.apple.Music",
+            suite: "hook"
+        ),
+        Player(
+            notification: "com.spotify.client.PlaybackStateChanged",
+            tint: "green",
+            app: "/Applications/Spotify.app",
+            name: "Spotify",
+            bundleIdentifier: "com.spotify.client",
+            suite: "spfy"
+        ),
     ]
     nonisolated static let artDirectory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
         .appending(path: "Island", directoryHint: .isDirectory)
@@ -60,12 +77,38 @@ final class NowPlaying {
         forget()
     }
 
-    /// Sends a transport command to the player that last reported, the way the iOS Now Playing
-    /// buttons do. It runs only on a click, through `osascript` so the island never waits on the
-    /// player; the first one asks for permission to control it.
+    /// Sends a transport command to the player that last reported as a raw Apple Event that
+    /// expects no reply, so a click costs no process launch and never waits on the player. A
+    /// play/pause shows at once; the player's notification confirms it.
     func send(_ control: MediaControl) {
         guard let player else { return }
-        Self.run(Self.script(control, player: player)) { _ in }
+        _ = try? Self.event(control, player: player).sendEvent(options: .noReply, timeout: TimeInterval(kAEDefaultTimeout))
+        guard control == .playPause, let shown else { return }
+        let toggled = Self.toggled(shown)
+        self.shown = toggled
+        update(toggled)
+    }
+
+    nonisolated static func event(_ control: MediaControl, player: Player) -> NSAppleEventDescriptor {
+        let command = switch control {
+        case .playPause: "PlPs"
+        case .next: "Next"
+        }
+        return NSAppleEventDescriptor(
+            eventClass: NSHFSTypeCodeFromFileType("'\(player.suite)'"),
+            eventID: NSHFSTypeCodeFromFileType("'\(command)'"),
+            targetDescriptor: NSAppleEventDescriptor(bundleIdentifier: player.bundleIdentifier),
+            returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+    }
+
+    nonisolated static func toggled(_ activity: Activity) -> Activity {
+        var toggled = activity
+        let playing = activity.wave != true
+        toggled.wave = playing
+        toggled.ttl = playing ? 0 : pausedLinger
+        return toggled
     }
 
     private func received(_ activity: Activity?, track: String?, player: Player) {
@@ -78,9 +121,6 @@ final class NowPlaying {
         if track != self.track {
             forget()
             self.track = track
-            if activity.elapsed == nil {
-                activity.elapsed = 0
-            }
         }
         if let art {
             activity.icon = art.path
@@ -88,41 +128,38 @@ final class NowPlaying {
         }
         shown = activity
         update(activity)
-        ask(player, track: track, needsArt: art == nil, needsPosition: activity.elapsed == nil || player.name == "Music")
+        if art == nil {
+            askForArt(player, track: track)
+        }
     }
 
-    /// Asks the player for what its notification leaves out: the art for a new track, and
-    /// Music's position. Spotify gives a URL for its art, which is fetched once per track.
-    private func ask(_ player: Player, track: String?, needsArt: Bool, needsPosition: Bool) {
+    /// The notification carries no art. Music hands it over as data; Spotify gives a URL, which
+    /// is fetched once per track.
+    private func askForArt(_ player: Player, track: String?) {
         let path = Self.artDirectory.appending(path: "\(UUID().uuidString).art").path
-        guard let script = Self.query(player: player, artPath: needsArt ? path : nil, position: needsPosition) else { return }
-        if needsArt {
-            try? FileManager.default.createDirectory(at: Self.artDirectory, withIntermediateDirectories: true)
-        }
-        Self.run(script) { [weak self] reply in
+        try? FileManager.default.createDirectory(at: Self.artDirectory, withIntermediateDirectories: true)
+        Self.run(Self.query(player: player, artPath: path)) { [weak self] reply in
             guard let self, track == self.track, var activity = self.shown, let reply else {
                 try? FileManager.default.removeItem(atPath: path)
                 return
             }
             let answer = Self.answer(reply)
-            // Without a fresh position the island keeps running the one it has.
-            activity.elapsed = answer.position
             if answer.wroteArt {
                 self.adopt(art: path, into: &activity)
-            } else if let url = answer.artURL {
-                Self.download(url, to: path) { [weak self] saved in
-                    guard let self, saved, track == self.track, var activity = self.shown else {
-                        try? FileManager.default.removeItem(atPath: path)
-                        return
-                    }
-                    activity.elapsed = nil
-                    self.adopt(art: path, into: &activity)
-                    self.shown = activity
-                    self.update(activity)
-                }
+                self.shown = activity
+                self.update(activity)
+                return
             }
-            self.shown = activity
-            self.update(activity)
+            guard let url = answer.artURL else { return }
+            Self.download(url, to: path) { [weak self] saved in
+                guard let self, saved, track == self.track, var activity = self.shown else {
+                    try? FileManager.default.removeItem(atPath: path)
+                    return
+                }
+                self.adopt(art: path, into: &activity)
+                self.shown = activity
+                self.update(activity)
+            }
         }
     }
 
@@ -142,38 +179,20 @@ final class NowPlaying {
         shown = nil
     }
 
-    nonisolated static func script(_ control: MediaControl, player: Player) -> String {
-        let command = switch control {
-        case .previous: "previous track"
-        case .playPause: "playpause"
-        case .next: "next track"
-        }
-        return "tell application \"\(player.name)\" to \(command)"
-    }
-
-    /// One AppleScript that prints `position|art`: the position in seconds, and `written` when
-    /// it saved Music's art to `artPath`, or Spotify's art URL.
-    nonisolated static func query(player: Player, artPath: String?, position: Bool) -> String? {
-        guard artPath != nil || position else { return nil }
+    /// One AppleScript that prints `written` when it saved Music's art to `artPath`, or
+    /// Spotify's art URL.
+    nonisolated static func query(player: Player, artPath: String) -> String {
         let name = player.name
         var lines = [
-            "set p to \"\"",
             "set a to \"\"",
             "tell application \"\(name)\"",
             "if player state is stopped then return \"\"",
+            name == "Spotify"
+                ? "try\nset a to artwork url of current track\nend try"
+                : "try\nset d to raw data of artwork 1 of current track\nset a to \"written\"\nend try",
+            "end tell",
         ]
-        if position {
-            lines.append("set p to player position as text")
-        }
-        if artPath != nil {
-            lines.append(
-                name == "Spotify"
-                    ? "try\nset a to artwork url of current track\nend try"
-                    : "try\nset d to raw data of artwork 1 of current track\nset a to \"written\"\nend try"
-            )
-        }
-        lines.append("end tell")
-        if let artPath, name != "Spotify" {
+        if name != "Spotify" {
             // The file is written outside the tell block: Music may not open files for us.
             lines.append(
                 """
@@ -186,17 +205,13 @@ final class NowPlaying {
                 """
             )
         }
-        lines.append("return p & \"|\" & a")
+        lines.append("return a")
         return lines.joined(separator: "\n")
     }
 
-    /// Reads `query`'s reply. AppleScript writes the position with the user's decimal separator.
-    nonisolated static func answer(_ reply: String) -> (position: Double?, wroteArt: Bool, artURL: URL?) {
-        let parts = reply.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        let position = parts.first.flatMap { Double($0.replacingOccurrences(of: ",", with: ".")) }
-        let art = parts.count > 1 ? parts[1] : ""
-        let url = URL(string: art).flatMap { $0.scheme == "https" ? $0 : nil }
-        return (position, art == "written", url)
+    nonisolated static func answer(_ reply: String) -> (wroteArt: Bool, artURL: URL?) {
+        let url = URL(string: reply).flatMap { $0.scheme == "https" ? $0 : nil }
+        return (reply == "written", url)
     }
 
     nonisolated static func activity(from info: [AnyHashable: Any], player: Player) -> Activity? {
@@ -204,7 +219,6 @@ final class NowPlaying {
               let song = (info["Name"] as? String)?.nonEmpty
         else { return nil }
         let isPlaying = state == "Playing"
-        let milliseconds = (info["Total Time"] as? NSNumber) ?? (info["Duration"] as? NSNumber)
         return Activity(
             id: id,
             icon: "music.note",
@@ -212,8 +226,6 @@ final class NowPlaying {
             title: song,
             subtitle: info["Artist"] as? String ?? "",
             wave: isPlaying,
-            elapsed: (info["Playback Position"] as? NSNumber)?.doubleValue,
-            duration: milliseconds.map { $0.doubleValue / 1000 },
             priority: -1,
             ttl: isPlaying ? 0 : pausedLinger,
             open: player.app

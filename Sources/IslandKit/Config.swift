@@ -6,7 +6,7 @@ struct Config: Codable, Equatable {
     /// Unset keeps the compact presentation a capsule, as on iOS.
     var compactRadius: CGFloat?
     /// Concentric with the art's corners inside the margin; clamped to half the island's height.
-    var expandedRadius: CGFloat = 22
+    var expandedRadius: CGFloat = 20
     var expandResponse = 0.42
     var expandDamping = 0.74
     var collapseResponse = 0.36
