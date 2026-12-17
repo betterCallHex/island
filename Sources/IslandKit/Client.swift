@@ -19,14 +19,12 @@ public enum Client {
       id        required; the activity's identity
       icon      SF Symbol name (hammer.fill) or an image path (/tmp/art.png)
       tint      #RRGGBB, #RRGGBBAA or red|orange|yellow|green|mint|teal|cyan|blue|indigo|purple|pink|brown|gray|white
-      title     expanded headline
-      subtitle  expanded secondary line
+      title     the activity's name in the expanded list
+      subtitle  a short note after the title, dimmed
       trailing  short text right of the notch (42%, 3:12)
-      progress  0...1; ring when compact, bar when expanded
+      progress  0...1; a ring on the trailing side
       busy      true shows a spinner when there is no trailing text or progress
       wave      true shows a moving waveform on the trailing side, like Now Playing; false holds it still
-      elapsed   seconds into the item; it runs on while wave is true
-      duration  seconds the item lasts; with elapsed, the expanded presentation shows a scrubber and times
       priority  integer, higher wins the main slot (default 0)
       ttl       seconds until auto-dismiss; 0 cancels a pending one
       alert     true expands briefly, like an iOS Live Activity alert
@@ -41,7 +39,7 @@ public enum Client {
       echo '{"op":"show","id":"x","title":"Hi"}' | island -
     """
 
-    private static let numberFields: Set = ["progress", "elapsed", "duration", "ttl", "priority", "pid"]
+    private static let numberFields: Set = ["progress", "ttl", "priority", "pid"]
     private static let flagFields: Set = ["busy", "wave", "alert"]
 
     public static func run(_ arguments: [String]) -> Int32 {

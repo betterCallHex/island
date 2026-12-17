@@ -1,16 +1,17 @@
 import Foundation
 
 struct Config: Codable, Equatable {
-    var expandedWidth: CGFloat = 400
+    var expandedWidth: CGFloat = 372
     var notchRadius: CGFloat = 9
-    /// Unset keeps compact and minimal presentations fully rounded, as on iOS.
+    /// Unset keeps the compact presentation a capsule, as on iOS.
     var compactRadius: CGFloat?
-    /// Concentric with the display corners on iOS; clamped to half the island's height.
-    var expandedRadius: CGFloat = 46
-    var expandResponse = 0.42
-    var expandDamping = 0.74
-    var collapseResponse = 0.36
-    var collapseDamping = 0.9
+    /// Concentric with the art's corners inside the margin; clamped to half the island's height.
+    var expandedRadius: CGFloat = 20
+    /// Critically damped: a hover carries no momentum, so nothing it opens should bounce.
+    var expandResponse = 0.4
+    var expandDamping = 1.0
+    var collapseResponse = 0.35
+    var collapseDamping = 1.0
     var hoverToExpand = true
     var hoverDelay = 0.1
     var alertDuration = 3.0

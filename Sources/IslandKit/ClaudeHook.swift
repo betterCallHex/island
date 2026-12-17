@@ -26,7 +26,7 @@ enum ClaudeHook {
         guard var command = presentation(of: event, payload: payload) else { return nil }
         command["op"] = "show"
         command["id"] = id
-        command["title"] = "Claude · \(project(at: payload["cwd"] as? String ?? "/"))"
+        command["title"] = project(at: payload["cwd"] as? String ?? "/")
         if let owner { command["pid"] = owner }
         return command
     }
@@ -40,33 +40,23 @@ enum ClaudeHook {
         return URL(fileURLWithPath: directory).lastPathComponent
     }
 
-    static func toolSummary(_ payload: [String: Any]) -> String {
-        let fullName = payload["tool_name"] as? String ?? "Working"
-        let tool = fullName.hasPrefix("mcp__") ? String(fullName.split(separator: "__").last ?? "") : fullName
-        let input = payload["tool_input"] as? [String: Any] ?? [:]
-        let file = (input["file_path"] as? String).map { URL(fileURLWithPath: $0).lastPathComponent }
-        guard let detail = (input["description"] as? String ?? file ?? input["pattern"] as? String)?.nonEmpty else {
-            return tool
-        }
-        return "\(tool) · \(detail)"
-    }
-
+    /// A working session ranks below a playing track, a finished one takes the front for its few
+    /// seconds, and only one that needs you opens the island and carries a message; the rest say
+    /// all they need with the icon, the spinner and the trailing word.
     private static func presentation(of event: String, payload: [String: Any]) -> [String: Any]? {
-        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "trailing": "", "busy": true, "ttl": workingLinger]
+        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "trailing": "", "subtitle": "", "busy": true, "priority": 0, "ttl": workingLinger]
         switch event {
-        case "UserPromptSubmit":
-            return working.merging(["subtitle": "Thinking…"]) { $1 }
-        case "PreToolUse":
-            return working.merging(["subtitle": toolSummary(payload)]) { $1 }
+        case "UserPromptSubmit", "PreToolUse":
+            return working
         case "Notification":
             let message = payload["message"] as? String ?? "Needs your attention"
-            return ["icon": "hand.raised.fill", "tint": "orange", "trailing": "", "subtitle": message, "busy": false, "alert": true, "ttl": 1800]
+            return ["icon": "hand.raised.fill", "tint": "orange", "trailing": "", "subtitle": message, "busy": false, "priority": 2, "alert": true, "ttl": 1800]
         case "Stop":
-            return ["icon": "checkmark.circle.fill", "tint": "green", "trailing": "Done", "subtitle": "Done", "busy": false, "alert": true, "ttl": 6]
+            return ["icon": "checkmark.circle.fill", "tint": "green", "trailing": "Done", "subtitle": "", "busy": false, "priority": 2, "ttl": 6]
         case "StopFailure":
-            return ["icon": "xmark.octagon.fill", "tint": "red", "trailing": "Error", "subtitle": "Stopped on an error", "busy": false, "alert": true, "ttl": 10]
+            return ["icon": "xmark.octagon.fill", "tint": "red", "trailing": "Error", "subtitle": "", "busy": false, "priority": 2, "alert": true, "ttl": 10]
         case "Interrupt":
-            return ["icon": "stop.circle.fill", "tint": "gray", "trailing": "", "subtitle": "Interrupted", "busy": false, "ttl": 4]
+            return ["icon": "stop.circle.fill", "tint": "gray", "trailing": "Stopped", "subtitle": "", "busy": false, "priority": 0, "ttl": 4]
         default:
             return nil
         }
