@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import IslandKit
 
@@ -7,8 +7,7 @@ struct ActivityStoreTests {
         var store = ActivityStore()
         store.upsert(Activity(id: "first"))
         store.upsert(Activity(id: "second"))
-        #expect(store.primary?.id == "second")
-        #expect(store.secondary?.id == "first")
+        #expect(store.activities.map(\.id) == ["second", "first"])
     }
 
     @Test func higherPriorityStaysAheadOfNewerActivities() {
@@ -24,8 +23,8 @@ struct ActivityStoreTests {
         store.upsert(Activity(id: "music"))
         store.upsert(Activity(id: "build", progress: 0.5))
         #expect(store.activities.map(\.id) == ["music", "build"])
-        #expect(store.secondary?.title == "Building")
-        #expect(store.secondary?.progress == 0.5)
+        #expect(store.activities.last?.title == "Building")
+        #expect(store.activities.last?.progress == 0.5)
     }
 
     @Test func raisingPriorityMovesTheActivityAhead() {
@@ -129,12 +128,12 @@ struct LayoutTests {
 
     @Test func compactIconIsConcentricWithTheCapsuleEnd() {
         #expect(hardware.compactPad == (32 - Layout.compactIcon) / 2)
-        #expect(hardware.minimalWidth == hardware.compactPad + Layout.compactIcon + Layout.compactInner)
+        #expect(hardware.leadingWidth == hardware.compactPad + Layout.compactIcon + Layout.compactInner)
     }
 
     @Test func compactSidesStaySnugAndBalanced() {
         let iconOnly = hardware.compactSide(.none)
-        #expect(iconOnly == hardware.minimalWidth)
+        #expect(iconOnly == hardware.leadingWidth)
         #expect(hardware.compactSide(.wave) == iconOnly)
         #expect(hardware.compactSide(.ring) == iconOnly)
         #expect(hardware.compactSide(.text(width: 40)) == Layout.compactTextPad + 40 + Layout.compactInner)
@@ -142,22 +141,15 @@ struct LayoutTests {
         #expect(hardware.frame(for: .compact, side: 50) == CGRect(x: -139.5, y: 0, width: 279, height: 32))
     }
 
-    @Test func minimalIsAttachedToTheLeadingSideOnly() {
-        let minimal = hardware.frame(for: .minimal)
-        #expect(minimal.maxX == 89.5)
-        #expect(minimal.minX == -89.5 - hardware.minimalWidth)
-        #expect(minimal.height == 32)
+    @Test func theCountOfOtherActivitiesSitsBesideTheTrailingElement() {
+        let ring = (32 - Layout.ring) / 2 + Layout.ring + Layout.compactInner
+        #expect(hardware.compactSide(.ring, badge: 14) == ring + 14 + Layout.compactBadgeGap)
+        #expect(hardware.compactSide(.text(width: 30), badge: 14) == Layout.compactTextPad + 30 + 14 + Layout.compactBadgeGap + Layout.compactInner)
+        #expect(hardware.compactSide(.none, badge: 14) == max(hardware.leadingWidth, Layout.compactTextPad + 14 + Layout.compactInner))
     }
 
-    @Test func detachedBubbleIsACircleOrAnOvalForAWaveform() {
-        #expect(hardware.bubbleWidth(.none) == 32)
-        #expect(hardware.bubbleWidth(.ring) == 32)
-        #expect(hardware.bubbleWidth(.wave) > 32)
-    }
-
-    @Test func presentationsGrowInTheirIOSOrder() {
-        #expect(Presentation.idle < .minimal)
-        #expect(Presentation.minimal < .compact)
+    @Test func presentationsGrowInOrder() {
+        #expect(Presentation.idle < .compact)
         #expect(Presentation.compact < .expanded)
     }
 
@@ -170,21 +162,21 @@ struct LayoutTests {
         #expect(Trailing(nil, textWidth: 0) == Trailing.none)
     }
 
-    @Test func compactAndMinimalAreCapsulesAndExpandedIsConcentric() {
+    @Test func compactIsACapsuleAndExpandedIsConcentricWithItsArt() {
         #expect(hardware.cornerRadius(for: .compact, height: 32) == 16)
-        #expect(hardware.cornerRadius(for: .minimal, height: 32) == 16)
+        #expect(abs(Config().expandedRadius - (Layout.art * Layout.artRadius + Layout.margin)) < 0.001)
         #expect(hardware.cornerRadius(for: .idle, height: 32) == Config().notchRadius)
-        #expect(hardware.cornerRadius(for: .expanded, height: 70) == 35)
+        #expect(hardware.cornerRadius(for: .expanded, height: 30) == 15)
         #expect(hardware.cornerRadius(for: .expanded, height: 160) == Config().expandedRadius)
         var square = Config()
         square.compactRadius = 10
         #expect(Layout(notch: hardware.notch, config: square).cornerRadius(for: .compact, height: 32) == 10)
     }
 
-    @Test func expandedLeavesRoomBesideTheTextForTheArtAndTheValue() {
-        #expect(hardware.expandedWidth(trailingWidth: 0) == Config().expandedWidth)
-        let wide = hardware.expandedWidth(trailingWidth: 200)
-        #expect(wide == 179 + 2 * (Layout.margin + Layout.textGap + Layout.maximumExpandedTrailingWidth))
+    @Test func expandedIsTheIOSWidthUnlessTheNotchNeedsMore() {
+        #expect(hardware.expandedWidth == Config().expandedWidth)
+        let wideNotch = Layout(notch: Notch(width: 300, height: 32, isHardware: true), config: Config())
+        #expect(wideNotch.expandedWidth == 300 + 2 * (Layout.margin + Layout.leadingBox + Layout.textGap))
     }
 
     @Test func pillFloatsBelowTheMenuBarEdgeAsACapsule() {
@@ -194,13 +186,21 @@ struct LayoutTests {
         #expect(pill.cornerRadius(for: .compact, height: 32) == 16)
     }
 
-    @Test func menuBarBesideTheNotchYieldsWhileTheNotchItselfExpands() {
-        let center: CGFloat = 735
-        #expect(hardware.hoverZone(at: CGPoint(x: 735, y: 10), centerX: center) == .handle)
-        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 89, y: 10), centerX: center) == .handle)
-        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 10), centerX: center) == .menuBar)
-        #expect(hardware.hoverZone(at: CGPoint(x: 735 + 140, y: 31), centerX: center) == .menuBar)
-        #expect(hardware.hoverZone(at: CGPoint(x: 735 - 120, y: 60), centerX: center) == .body)
+    @Test func theWholeVisibleIslandIsHoverableFromBelow() {
+        let compact = CGRect(x: 600, y: 0, width: 270, height: 32)
+        #expect(Layout.hoverZone(at: CGPoint(x: 610, y: 10), island: compact, menuBarHeight: 32, from: nil) == .island)
+        #expect(Layout.hoverZone(at: CGPoint(x: 735, y: 10), island: compact, menuBarHeight: 32, from: nil) == .island)
+        #expect(Layout.hoverZone(at: CGPoint(x: 610, y: 60), island: compact, menuBarHeight: 32, from: nil) == nil)
+        let expanded = CGRect(x: 545, y: 0, width: 380, height: 200)
+        #expect(Layout.hoverZone(at: CGPoint(x: 560, y: 20), island: expanded, menuBarHeight: 32, from: .island) == .island)
+        #expect(Layout.hoverZone(at: CGPoint(x: 560, y: 190), island: expanded, menuBarHeight: 32, from: .island) == .island)
+    }
+
+    @Test func aPointerSlidingAlongTheMenuBarYieldsUntilItLeavesTheMenuBar() {
+        let compact = CGRect(x: 600, y: 0, width: 270, height: 32)
+        #expect(Layout.hoverZone(at: CGPoint(x: 590, y: 10), island: compact, menuBarHeight: 32, from: nil) == .menuBar)
+        #expect(Layout.hoverZone(at: CGPoint(x: 610, y: 10), island: compact, menuBarHeight: 32, from: .menuBar) == .menuBar)
+        #expect(Layout.hoverZone(at: CGPoint(x: 610, y: 40), island: compact, menuBarHeight: 32, from: .menuBar) == nil)
     }
 
     @Test func activeScreenIsTheOneHoldingMostOfTheFrontWindow() {
@@ -212,10 +212,12 @@ struct LayoutTests {
         #expect(Layout.screenIndex(holding: CGRect(x: -900, y: 0, width: 50, height: 50), in: [builtIn, external]) == nil)
     }
 
-    @Test func windowFitsTheWidestIslandPlusTheBubble() {
+    @Test func windowFitsTheWidestIslandAndTheTallestStack() {
         let widestCompact = hardware.frame(for: .compact, side: hardware.compactSide(.text(width: .infinity)))
-        #expect(hardware.windowSize.width >= widestCompact.width + 2 * (hardware.bubbleWidth(.wave) + Layout.bubbleGap))
-        #expect(hardware.windowSize.width >= hardware.expandedWidth(trailingWidth: .infinity))
+        #expect(hardware.windowSize.width >= widestCompact.width)
+        #expect(hardware.windowSize.width >= hardware.expandedWidth)
+        let others = CGFloat(Layout.maximumRows - 1) * (Layout.leadingBox + Layout.barGap + Layout.barHeight + Layout.rowGap)
+        #expect(hardware.windowSize.height >= 32 + Layout.belowNotch + Layout.nowPlayingRow + others + Layout.margin)
     }
 }
 
@@ -424,6 +426,37 @@ struct ClockFaceTests {
         #expect(abs(change - 10) < 0.01)
         #expect(remaining.blanksChange(value: 590, end: 0) == nil)
         #expect(ClockFace(duration: 300, countsDown: false)?.blanksChange(value: 10, end: 300) == nil)
+    }
+}
+
+@MainActor
+struct LabelTests {
+    @Test func aTruncatedLabelDrawsOnTheSameLineAsOneThatFits() {
+        let font = NSFont.systemFont(ofSize: 13, weight: .medium)
+        let fits = Label()
+        fits.show("Bash short", font: font, color: .white, scale: 1)
+        let truncated = Label()
+        truncated.show("Bash Show Now Playing with a real image as album art and capture it", font: font, color: .white, scale: 1)
+        truncated.fit(120)
+        #expect(Self.inkTop(fits.layer) == Self.inkTop(truncated.layer))
+    }
+
+    private static func inkTop(_ layer: CALayer) -> Int? {
+        let width = Int(layer.bounds.width)
+        let height = Int(layer.bounds.height)
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        layer.render(in: context)
+        return (0..<height).first { row in
+            (0..<width).contains { column in pixels[(row * width + column) * 4 + 3] > 40 }
+        }
     }
 }
 

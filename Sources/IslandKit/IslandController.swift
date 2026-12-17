@@ -2,6 +2,8 @@ import AppKit
 
 @MainActor
 final class IslandController {
+    private static let leaveGrace = 0.3
+
     private var store = ActivityStore()
     private var config: Config
     private var layout: Layout
@@ -25,7 +27,7 @@ final class IslandController {
         layout = Layout(notch: Notch(width: 0, height: 0, isHardware: false), config: config)
         panel.contentView = view
         view.onHover = { [weak self] zone in self?.hoverChanged(zone) }
-        view.onClick = { [weak self] in self?.clicked() }
+        view.onClick = { [weak self] id in self?.clicked(id) }
         view.onControl = { [weak self] control in self?.nowPlaying?.send(control) }
         view.onAppearance = { [weak self] in self?.render() }
         nowPlaying = NowPlaying { [weak self] activity in self?.nowPlayingChanged(activity) }
@@ -175,16 +177,9 @@ final class IslandController {
         return Reply()
     }
 
-    private var secondary: Activity? {
-        config.showSecondary ? store.secondary : nil
-    }
-
-    /// As on iOS: one activity is compact, two split into a minimal presentation attached to
-    /// the island and a detached bubble, and touching either expands the one in front.
     private var presentation: Presentation {
         guard store.primary != nil, !isYielding else { return .idle }
-        if isHovering || isAlerting || isPinned { return .expanded }
-        return secondary == nil ? .compact : .minimal
+        return isHovering || isAlerting || isPinned ? .expanded : .compact
     }
 
     private func render() {
@@ -197,9 +192,9 @@ final class IslandController {
         view.render(
             IslandState(
                 presentation: next,
-                primary: store.primary,
-                secondary: secondary,
-                controls: store.primary?.id == NowPlaying.id
+                activities: store.activities,
+                controlsFor: NowPlaying.id,
+                showsCount: config.showSecondary
             ),
             layout: layout,
             motion: motion
@@ -223,25 +218,36 @@ final class IslandController {
         render()
     }
 
+    /// Over the island it expands after `hoverDelay`. In the menu bar beside it, it yields at
+    /// once so the menus it covers can be reached. Leaving it otherwise keeps it open for
+    /// `leaveGrace`, so a pointer that overshoots an edge does not collapse it.
     private func hoverChanged(_ zone: HoverZone?) {
         pendingHover?.cancel()
         isYielding = zone == .menuBar
         switch zone {
-        case .handle where config.hoverToExpand && store.primary != nil && !isHovering:
+        case .island where config.hoverToExpand && store.primary != nil && !isHovering:
             pendingHover = schedule(after: config.hoverDelay) { [weak self] in
                 self?.isHovering = true
                 self?.render()
             }
-        case .menuBar, nil:
+        case .island:
+            break
+        case .menuBar:
             isHovering = false
-        case .handle, .body:
+        case nil where isHovering:
+            pendingHover = schedule(after: Self.leaveGrace) { [weak self] in
+                self?.isHovering = false
+                self?.render()
+            }
+        case nil:
             break
         }
         render()
     }
 
-    private func clicked() {
-        guard let destination = store.primary?.open?.nonEmpty else {
+    private func clicked(_ id: String?) {
+        let activity = id.flatMap { id in store.activities.first { $0.id == id } } ?? store.primary
+        guard let destination = activity?.open?.nonEmpty else {
             isPinned.toggle()
             render()
             return

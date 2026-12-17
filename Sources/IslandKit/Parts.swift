@@ -29,21 +29,26 @@ final class Icon {
     }
 }
 
+/// One line of text, drawn by AppKit into the layer's contents. CATextLayer draws a truncated
+/// line below its baseline and without an ellipsis (LabelTests), so the label truncates itself.
 @MainActor
 final class Label {
-    let layer = CATextLayer()
+    let layer = CALayer()
+    /// The width the whole text needs; `fit` may draw it narrower, ending in an ellipsis.
     private(set) var width: CGFloat = 0
+    private let paragraph = NSMutableParagraphStyle()
+    private var shown: NSAttributedString?
+    private var drawn: (text: NSAttributedString, size: CGSize, scale: CGFloat)?
 
     var height: CGFloat { layer.bounds.height }
     var isVisible: Bool { !layer.isHidden }
 
-    init(alignment: CATextLayerAlignmentMode = .left) {
-        layer.alignmentMode = alignment
-        layer.truncationMode = .end
-        layer.isWrapped = false
+    /// The layer's anchor is the aligned edge, so a position stays put when the text changes width.
+    init(alignment: NSTextAlignment = .left) {
+        paragraph.lineBreakMode = .byTruncatingTail
+        paragraph.alignment = alignment
+        layer.anchorPoint = CGPoint(x: alignment == .right ? 1 : 0, y: 0.5)
     }
-
-    private var shown: NSAttributedString?
 
     /// Unchanged text is never laid out or rasterized again, so a stream of updates that only
     /// touch other fields costs nothing here.
@@ -54,14 +59,57 @@ final class Label {
             shown = nil
             return
         }
-        let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
         layer.isHidden = false
-        guard attributed != shown || layer.contentsScale != scale else { return }
-        shown = attributed
-        layer.string = attributed
+        let attributed = NSAttributedString(
+            string: text,
+            attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
+        )
         layer.contentsScale = scale
-        width = ceil(attributed.size().width)
-        layer.bounds.size = CGSize(width: width, height: ceil(font.ascender - font.descender + font.leading))
+        if attributed != shown {
+            shown = attributed
+            width = ceil(attributed.size().width)
+            layer.bounds.size = CGSize(width: width, height: ceil(font.ascender - font.descender + font.leading))
+        }
+        draw()
+    }
+
+    func fit(_ available: CGFloat) {
+        layer.bounds.size.width = available
+        draw()
+    }
+
+    private func draw() {
+        guard let shown else { return }
+        let size = layer.bounds.size
+        let scale = layer.contentsScale
+        if let drawn, drawn.text == shown, drawn.size == size, drawn.scale == scale { return }
+        drawn = (shown, size, scale)
+        layer.contents = Self.render(shown, size: size, scale: scale)
+    }
+
+    private static func render(_ text: NSAttributedString, size: CGSize, scale: CGFloat) -> CGImage? {
+        guard size.width > 0, size.height > 0,
+              let bitmap = NSBitmapImageRep(
+                  bitmapDataPlanes: nil,
+                  pixelsWide: Int(ceil(size.width * scale)),
+                  pixelsHigh: Int(ceil(size.height * scale)),
+                  bitsPerSample: 8,
+                  samplesPerPixel: 4,
+                  hasAlpha: true,
+                  isPlanar: false,
+                  colorSpaceName: .deviceRGB,
+                  bytesPerRow: 0,
+                  bitsPerPixel: 0
+              )
+        else { return nil }
+        bitmap.size = size
+        NSGraphicsContext.saveGraphicsState()
+        let context = NSGraphicsContext(bitmapImageRep: bitmap)
+        context?.cgContext.setShouldSmoothFonts(false)
+        NSGraphicsContext.current = context
+        text.draw(with: CGRect(origin: .zero, size: size), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap.cgImage
     }
 }
 
@@ -164,10 +212,6 @@ final class Wave {
             level.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             bar.add(level, forKey: "level")
         }
-    }
-
-    func hide() {
-        show(playing: nil, tint: .clear)
     }
 }
 

@@ -1,32 +1,37 @@
 import AppKit
 
-/// Compact and minimal presentations. The leading icon sits in the capsule's leading cap,
-/// concentric with its rounded end, so it slides rather than reappears when a second activity
-/// turns the compact presentation into a minimal one. The trailing element is right-aligned
-/// against the outer margin of the trailing cap: text, a waveform or a ring.
+/// The compact presentation: the front activity's icon in the leading cap, concentric with its
+/// rounded end, and its live state right-aligned in the trailing cap (text, a waveform or a
+/// ring), with a count of the other activities beside it.
 @MainActor
 final class CompactContent {
-    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+    private static let font = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+    private static let badgeFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    private static let badgeColor = NSColor(white: 1, alpha: 0.55)
 
     let group = CALayer()
     private let icon = Icon()
     private let text = Label(alignment: .right)
+    private let badge = Label(alignment: .right)
     private let ring = Ring(diameter: Layout.ring, lineWidth: Layout.ringLine)
     private let wave = Wave(size: Layout.wave, bar: Layout.waveBar)
     private(set) var trailing = Trailing.none
 
+    var badgeWidth: CGFloat { badge.isVisible ? badge.width : 0 }
+
     init() {
         group.anchorPoint = CGPoint(x: 0.5, y: 0)
-        for layer in [icon.layer, text.layer, ring.layer, wave.layer] {
+        for layer in [icon.layer, text.layer, badge.layer, ring.layer, wave.layer] {
             group.addSublayer(layer)
         }
     }
 
-    func update(_ activity: Activity?, scale: CGFloat, motion: Motion) {
+    func update(_ activity: Activity?, others: Int, scale: CGFloat, motion: Motion) {
         let tint = NSColor.tint(activity?.tint)
         let side = Layout.compactIcon
         icon.show(activity?.icon, tint: tint, box: CGSize(width: side, height: side), scale: scale)
         text.show(activity?.trailing, font: Self.font, color: tint, scale: scale)
+        badge.show(others > 0 ? "+\(others)" : nil, font: Self.badgeFont, color: Self.badgeColor, scale: scale)
         let textWidth = min(text.width, Layout.maximumCompactSide - Layout.compactTextPad - Layout.compactInner)
         trailing = Trailing(activity, textWidth: textWidth)
         wave.show(playing: trailing == .wave ? activity?.wave : nil, tint: tint)
@@ -38,45 +43,122 @@ final class CompactContent {
         )
     }
 
-    /// `leading` is the island's outline in this presentation and `compact` its compact outline,
-    /// which always holds the trailing element; in the minimal presentation that element fades
-    /// out where it stands instead of sliding under the camera.
-    func layout(leading: CGRect, compact: CGRect, minimal: Bool, motion: Motion) {
-        let middle = compact.height / 2
-        let cap = compact.height / 2
-        group.spring(bounds: CGRect(x: compact.minX, y: 0, width: compact.width, height: compact.height), motion.shape)
-        icon.layer.spring(position: CGPoint(x: leading.minX + cap, y: middle), motion.shape)
+    func layout(_ frame: CGRect, motion: Motion) {
+        let middle = frame.height / 2
+        let cap = frame.height / 2
+        group.spring(bounds: CGRect(x: frame.minX, y: 0, width: frame.width, height: frame.height), motion.shape)
+        icon.layer.spring(position: CGPoint(x: frame.minX + cap, y: middle), motion.shape)
+        ring.layer.spring(position: CGPoint(x: frame.maxX - cap, y: middle), motion.shape)
+        wave.layer.spring(position: CGPoint(x: frame.maxX - cap, y: middle), motion.shape)
         if case .text(let width) = trailing {
-            text.layer.bounds.size.width = width
-            text.layer.spring(position: CGPoint(x: compact.maxX - Layout.compactTextPad - width / 2, y: middle), motion.shape)
+            text.fit(width)
+            text.layer.spring(position: CGPoint(x: frame.maxX - Layout.compactTextPad, y: middle), motion.shape)
         }
-        ring.layer.spring(position: CGPoint(x: compact.maxX - cap, y: middle), motion.shape)
-        wave.layer.spring(position: CGPoint(x: compact.maxX - cap, y: middle), motion.shape)
-        for layer in [text.layer, ring.layer, wave.layer] {
-            layer.spring(opacity: minimal ? 0 : 1, minimal ? motion.conceal : motion.fade)
+        let badgeRight = trailingLeftEdge(in: frame) - Layout.compactBadgeGap
+        badge.layer.spring(position: CGPoint(x: badgeRight, y: middle), motion.shape)
+    }
+
+    private func trailingLeftEdge(in frame: CGRect) -> CGFloat {
+        let cap = frame.height / 2
+        return switch trailing {
+        case .text(let width): frame.maxX - Layout.compactTextPad - width
+        case .wave: frame.maxX - cap - Layout.wave.width / 2
+        case .ring: frame.maxX - cap - Layout.ring / 2
+        case .none: frame.maxX - Layout.compactTextPad + Layout.compactBadgeGap
         }
     }
 }
 
-/// Transport controls the expanded Now Playing presentation offers.
+/// Transport controls the Now Playing row offers.
 enum MediaControl: CaseIterable {
     case previous, playPause, next
 }
 
-/// The expanded presentation, laid out like the iOS 26 Now Playing island: art or icon on the
-/// leading side, vertically centered with the title and subtitle that start just under the
-/// camera, the trailing value, waveform or spinner on the title's right, then a scrubber with the
-/// elapsed and remaining times when the activity has a timeline, and the transport controls (or
-/// a progress bar) in the last row.
+/// The expanded presentation: a row for each activity, front first, under the camera.
 @MainActor
 final class ExpandedContent {
-    private static let titleFont = NSFont.systemFont(ofSize: 17, weight: .semibold)
-    private static let subtitleFont = NSFont.systemFont(ofSize: 17, weight: .regular)
-    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 24, weight: .semibold)
-    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-    private static let secondary = NSColor(white: 1, alpha: 0.6)
-    private static let skipBox = CGSize(width: 34, height: 21)
-    private static let playBox = CGSize(width: 26, height: 33)
+    let group = CALayer()
+    private var rows: [String: ActivityRow] = [:]
+    private var order: [String] = []
+    private var frames: [String: CGRect] = [:]
+
+    init() {
+        group.anchorPoint = CGPoint(x: 0.5, y: 0)
+    }
+
+    func update(_ activities: [Activity], controlsFor controlled: String?, scale: CGFloat, motion: Motion) {
+        let shown = Array(activities.prefix(Layout.maximumRows))
+        let ids = Set(shown.map(\.id))
+        for (id, row) in rows where !ids.contains(id) {
+            row.group.removeFromSuperlayer()
+            rows[id] = nil
+            frames[id] = nil
+        }
+        for activity in shown {
+            let row = rows[activity.id] ?? addRow(activity.id)
+            row.update(activity, controls: activity.id == controlled, scale: scale, motion: motion)
+        }
+        order = shown.map(\.id)
+    }
+
+    /// Lays the rows out for an island `width` wide and returns the height it needs. `spring`
+    /// moves rows already on screen; without it they are placed directly, ready for the reveal.
+    func layout(width: CGFloat, layout: Layout, spring: Spring?, motion: Motion) -> CGFloat {
+        let left = -width / 2 + Layout.margin
+        let inner = width - 2 * Layout.margin
+        var top = layout.notch.height + Layout.belowNotch
+        for id in order {
+            guard let row = rows[id] else { continue }
+            let height = row.layout(width: inner, spring: spring, motion: motion)
+            place(row, id: id, at: CGPoint(x: left, y: top), spring: spring, motion: motion)
+            frames[id] = CGRect(x: left, y: top, width: inner, height: height)
+            top += height + Layout.rowGap
+        }
+        let height = top - Layout.rowGap + Layout.margin
+        group.bounds = CGRect(x: -width / 2, y: 0, width: width, height: height)
+        return height
+    }
+
+    func hit(at point: CGPoint) -> (id: String, control: MediaControl?)? {
+        guard let (id, frame) = frames.first(where: { $0.value.contains(point) }), let row = rows[id] else { return nil }
+        return (id, row.control(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)))
+    }
+
+    private func addRow(_ id: String) -> ActivityRow {
+        let row = ActivityRow()
+        group.addSublayer(row.group)
+        rows[id] = row
+        return row
+    }
+
+    private func place(_ row: ActivityRow, id: String, at point: CGPoint, spring: Spring?, motion: Motion) {
+        let isNew = frames[id] == nil
+        guard let spring else {
+            row.group.position = point
+            row.group.opacity = 1
+            return
+        }
+        guard isNew else {
+            row.group.spring(position: point, spring)
+            return
+        }
+        row.group.position = point
+        row.group.spring(opacity: 1, motion.fade)
+    }
+}
+
+/// One activity in the expanded stack: art or icon on the leading side, title and subtitle,
+/// the trailing value, waveform or spinner, then a scrubber with times when it has a timeline,
+/// a progress bar, or the Now Playing transport controls.
+@MainActor
+final class ActivityRow {
+    private static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    private static let subtitleFont = NSFont.systemFont(ofSize: 12, weight: .medium)
+    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
+    private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 10, weight: .medium)
+    private static let secondary = NSColor(white: 1, alpha: 0.55)
+    private static let skipBox = CGSize(width: 22, height: 14)
+    private static let playBox = CGSize(width: 16, height: 19)
 
     let group = CALayer()
     private let icon = Icon()
@@ -95,9 +177,9 @@ final class ExpandedContent {
     private var timeline: (position: Double, duration: Double, playing: Bool)?
     private var showsControls = false
     private var iconSide = Layout.glyph
-    private(set) var controlFrames: [MediaControl: CGRect] = [:]
+    private var controlFrames: [MediaControl: CGRect] = [:]
 
-    var trailingWidth: CGFloat {
+    private var trailingWidth: CGFloat {
         switch trailing {
         case .text(let width): width
         case .wave: Layout.expandedWave.width
@@ -112,7 +194,8 @@ final class ExpandedContent {
             controls[control] = Icon()
         }
         self.controls = controls
-        group.anchorPoint = CGPoint(x: 0.5, y: 0)
+        group.anchorPoint = .zero
+        group.opacity = 0
         icon.pictureRadius = Layout.artRadius
         track.cornerRadius = Layout.barHeight / 2
         track.masksToBounds = true
@@ -126,29 +209,28 @@ final class ExpandedContent {
         }
     }
 
-    func update(_ activity: Activity?, controls showsControls: Bool, scale: CGFloat, motion: Motion) {
-        let tint = NSColor.tint(activity?.tint)
-        let isPicture = activity?.icon.map(Artwork.isFile) ?? false
+    func update(_ activity: Activity, controls showsControls: Bool, scale: CGFloat, motion: Motion) {
+        let tint = NSColor.tint(activity.tint)
+        let isPicture = activity.icon.map(Artwork.isFile) ?? false
         iconSide = isPicture ? Layout.art : Layout.glyph
-        icon.show(activity?.icon, tint: tint, box: CGSize(width: iconSide, height: iconSide), scale: scale)
-        title.show(activity?.title, font: Self.titleFont, color: .white, scale: scale)
-        subtitle.show(activity?.subtitle, font: Self.subtitleFont, color: Self.secondary, scale: scale)
-        value.show(activity?.trailing, font: Self.valueFont, color: tint, scale: scale)
+        icon.show(activity.icon, tint: tint, box: CGSize(width: iconSide, height: iconSide), scale: scale)
+        title.show(activity.title, font: Self.titleFont, color: .white, scale: scale)
+        subtitle.show(activity.subtitle, font: Self.subtitleFont, color: Self.secondary, scale: scale)
+        value.show(activity.trailing, font: Self.valueFont, color: tint, scale: scale)
         trailing = Trailing(activity, textWidth: min(value.width, Layout.maximumExpandedTrailingWidth))
-        progress = activity?.progress.map { min(max($0, 0), 1) }
-        wave.show(playing: trailing == .wave ? activity?.wave : nil, tint: tint)
+        progress = activity.progress.map { min(max($0, 0), 1) }
+        wave.show(playing: trailing == .wave ? activity.wave : nil, tint: tint)
         ring.show(progress: nil, busy: trailing == .ring && progress == nil, tint: tint, spring: motion.fade)
 
-        let playing = activity?.wave == true
+        let playing = activity.wave == true
         let now = ProcessInfo.processInfo.systemUptime
-        if let activity, let duration = activity.duration, duration > 0, let position = activity.position(at: now) {
+        if let duration = activity.duration, duration > 0, let position = activity.position(at: now) {
             timeline = (position, duration, playing)
         } else {
             timeline = nil
         }
         elapsed.show(elapsed: timeline?.position, duration: timeline?.duration, playing: playing, font: Self.timeFont, color: Self.secondary, scale: scale)
         remaining.show(elapsed: timeline?.position, duration: timeline?.duration, playing: playing, font: Self.timeFont, color: Self.secondary, scale: scale)
-        // A scrubber is neutral, as on iOS; a progress bar takes the activity's color.
         track.backgroundColor = timeline != nil ? NSColor(white: 1, alpha: 0.15).cgColor : tint.withAlphaComponent(0.25).cgColor
         fill.backgroundColor = timeline != nil ? Self.secondary.cgColor : tint.cgColor
 
@@ -163,64 +245,53 @@ final class ExpandedContent {
         }
     }
 
-    /// Lays the content out for an island `width` wide and returns the height it needs.
-    /// `spring` animates elements to their new places while the presentation is on screen;
-    /// without it they are placed directly, ready for the next reveal.
-    func layout(width: CGFloat, layout: Layout, spring: Spring?, motion: Motion) -> CGFloat {
-        let margin = Layout.margin
-        let left = -width / 2
-        let right = width / 2
-        let textTop = layout.notch.height + Layout.belowNotch
-        let titleHeight = title.isVisible ? title.height : 0
-        let stack = titleHeight + (subtitle.isVisible ? subtitle.height : 0)
-        let middle = textTop + max(stack, titleHeight) / 2
-        let leadSide = icon.isVisible ? iconSide : 0
-        move(icon.layer, to: CGPoint(x: left + margin + iconSide / 2, y: middle), spring)
+    /// Lays the row out `width` wide from its own top-left corner and returns its height.
+    func layout(width: CGFloat, spring: Spring?, motion: Motion) -> CGFloat {
+        let middle = Layout.leadingBox / 2
+        move(icon.layer, to: CGPoint(x: Layout.leadingBox / 2, y: middle), spring)
 
         let trailingWidth = self.trailingWidth
-        let textLeft = icon.isVisible ? left + margin + leadSide + Layout.textGap : left + margin
-        let textRight = trailingWidth > 0 ? right - margin - trailingWidth - Layout.textGap : right - margin
+        let textLeft = Layout.leadingBox + Layout.textGap
+        let textRight = trailingWidth > 0 ? width - trailingWidth - Layout.textGap : width
         let textWidth = max(0, textRight - textLeft)
-        place(title, x: textLeft, y: textTop, width: textWidth, spring)
-        place(subtitle, x: textLeft, y: textTop + titleHeight, width: textWidth, spring)
+        let titleHeight = title.isVisible ? title.height : 0
+        let stack = titleHeight + (subtitle.isVisible ? subtitle.height : 0)
+        place(title, x: textLeft, y: middle - stack / 2, width: textWidth, spring)
+        place(subtitle, x: textLeft, y: middle - stack / 2 + titleHeight, width: textWidth, spring)
 
-        let trailingX = right - margin - trailingWidth / 2
-        value.layer.bounds.size.width = trailingWidth
-        move(value.layer, to: CGPoint(x: trailingX, y: middle), spring)
-        move(ring.layer, to: CGPoint(x: trailingX, y: middle), spring)
-        move(wave.layer, to: CGPoint(x: trailingX, y: textTop + max(titleHeight, Layout.expandedWave.height) / 2), spring)
+        let trailingX = width - trailingWidth / 2
+        value.fit(trailingWidth)
+        move(value.layer, to: CGPoint(x: width, y: middle), spring)
+        for layer in [ring.layer, wave.layer] {
+            move(layer, to: CGPoint(x: trailingX, y: middle), spring)
+        }
 
-        var bottom = max(icon.isVisible ? middle + leadSide / 2 : 0, textTop + stack)
-        var rowMiddle: CGFloat?
+        var bottom = Layout.leadingBox
         track.isHidden = true
         if let timeline {
-            let center = bottom + Layout.scrubberGap
-            move(elapsed.layer, to: CGPoint(x: left + margin + elapsed.width / 2, y: center), spring)
-            move(remaining.layer, to: CGPoint(x: right - margin - remaining.width / 2, y: center), spring)
-            let barLeft = left + margin + elapsed.width + Layout.timeGap
-            let barRight = right - margin - remaining.width - Layout.timeGap
+            let center = bottom + Layout.barGap + elapsed.height / 2
+            move(elapsed.layer, to: CGPoint(x: elapsed.width / 2, y: center), spring)
+            move(remaining.layer, to: CGPoint(x: width - remaining.width / 2, y: center), spring)
+            let barLeft = elapsed.width + Layout.timeGap
+            let barRight = width - remaining.width - Layout.timeGap
             scrub(CGRect(x: barLeft, y: center - Layout.barHeight / 2, width: max(0, barRight - barLeft), height: Layout.barHeight), timeline)
-            rowMiddle = center
-            bottom = center + Layout.barHeight / 2
-        } else if !showsControls, let progress {
-            let top = bottom + Layout.rowGap
+            bottom = center + elapsed.height / 2
+        } else if let progress {
+            let top = bottom + Layout.barGap
             track.isHidden = false
             fill.removeAnimation(forKey: "timeline")
-            track.frame = CGRect(x: left + margin, y: top, width: width - 2 * margin, height: Layout.barHeight)
+            track.frame = CGRect(x: textLeft, y: top, width: width - textLeft, height: Layout.barHeight)
             fill.position = .zero
-            fill.spring(
-                bounds: CGRect(x: 0, y: 0, width: track.bounds.width * progress, height: Layout.barHeight),
-                motion.fade
-            )
+            fill.spring(bounds: CGRect(x: 0, y: 0, width: track.bounds.width * progress, height: Layout.barHeight), motion.fade)
             bottom = top + Layout.barHeight
         }
 
         controlFrames = [:]
         if showsControls {
-            let center = rowMiddle.map { $0 + Layout.controlsGap } ?? bottom + Layout.rowGap + Layout.controlsHeight / 2
+            let center = bottom + Layout.controlsGap + Layout.controlsHeight / 2
             let offsets: [MediaControl: CGFloat] = [.previous: -Layout.controlSpacing, .playPause: 0, .next: Layout.controlSpacing]
             for (control, offset) in offsets {
-                let point = CGPoint(x: offset, y: center)
+                let point = CGPoint(x: width / 2 + offset, y: center)
                 move(controls[control]!.layer, to: point, spring)
                 controlFrames[control] = CGRect(
                     x: point.x - Layout.controlSpacing / 2,
@@ -229,13 +300,10 @@ final class ExpandedContent {
                     height: Layout.controlsHeight
                 )
             }
-            let height = max(center + Layout.controlsGap, Layout.expandedMinimumHeight)
-            group.bounds = CGRect(x: left, y: 0, width: width, height: height)
-            return height
+            bottom = center + Layout.controlsHeight / 2
         }
-        let height = max(bottom + margin, Layout.expandedMinimumHeight)
-        group.bounds = CGRect(x: left, y: 0, width: width, height: height)
-        return height
+        group.bounds = CGRect(x: 0, y: 0, width: width, height: bottom)
+        return bottom
     }
 
     func control(at point: CGPoint) -> MediaControl? {
@@ -263,9 +331,8 @@ final class ExpandedContent {
     }
 
     private func place(_ label: Label, x: CGFloat, y: CGFloat, width: CGFloat, _ spring: Spring?) {
-        let size = CGSize(width: min(label.width, width), height: label.height)
-        label.layer.bounds.size = size
-        move(label.layer, to: CGPoint(x: x + size.width / 2, y: y + size.height / 2), spring)
+        label.fit(min(label.width, width))
+        move(label.layer, to: CGPoint(x: x, y: y + label.height / 2), spring)
     }
 
     private func move(_ layer: CALayer, to point: CGPoint, _ spring: Spring?) {
