@@ -246,7 +246,7 @@ final class IslandController {
     }
 
     private func clicked(_ id: String?) {
-        let activity = id.flatMap { id in store.activities.first { $0.id == id } } ?? store.primary
+        let activity = if let id { store.activities.first { $0.id == id } } else { store.primary }
         guard let destination = activity?.open?.nonEmpty else {
             isPinned.toggle()
             render()

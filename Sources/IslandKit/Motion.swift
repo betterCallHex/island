@@ -16,14 +16,13 @@ struct Spring {
     var settlingDuration: Double { animation("opacity").settlingDuration }
 }
 
+/// The shape morphs on one spring while its content only crossfades: outgoing content leaves
+/// on `conceal`, faster than incoming content arrives on `fade`, so the two never read as a
+/// double exposure.
 struct Motion {
     var shape: Spring
     var fade: Spring
-    var effects: Bool
-
-    /// Outgoing content leaves faster than incoming content arrives, so the two never read as
-    /// a double exposure while the shape morphs.
-    var conceal: Spring { effects ? Spring(response: 0.16, damping: 1) : fade }
+    var conceal: Spring
 
     var settlingDuration: Double {
         max(shape.settlingDuration, fade.settlingDuration, conceal.settlingDuration)
@@ -32,13 +31,13 @@ struct Motion {
     static let reduced = Motion(
         shape: Spring(response: 0.25, damping: 1),
         fade: Spring(response: 0.25, damping: 1),
-        effects: false
+        conceal: Spring(response: 0.25, damping: 1)
     )
 
     static let yield = Motion(
         shape: Spring(response: 0.2, damping: 1),
         fade: Spring(response: 0.12, damping: 1),
-        effects: false
+        conceal: Spring(response: 0.12, damping: 1)
     )
 
     @MainActor
@@ -50,23 +49,27 @@ struct Motion {
                 ? Spring(response: config.expandResponse, damping: config.expandDamping)
                 : Spring(response: config.collapseResponse, damping: config.collapseDamping),
             fade: Spring(response: 0.3, damping: 1),
-            effects: true
+            conceal: Spring(response: 0.16, damping: 1)
         )
     }
 }
 
 extension CALayer {
+    /// Each component springs on its own: as one rect, a growing shape's delta has a negative
+    /// size, which Core Animation standardizes into a shape far larger than the one on screen.
     func spring(bounds target: CGRect, _ spring: Spring) {
         let current = bounds
         guard current != target else { return }
         bounds = target
-        let delta = CGRect(
-            x: current.minX - target.minX,
-            y: current.minY - target.minY,
-            width: current.width - target.width,
-            height: current.height - target.height
-        )
-        addAdditive("bounds", from: NSValue(rect: delta), to: NSValue(rect: .zero), spring)
+        let deltas = [
+            ("bounds.origin.x", current.minX - target.minX),
+            ("bounds.origin.y", current.minY - target.minY),
+            ("bounds.size.width", current.width - target.width),
+            ("bounds.size.height", current.height - target.height),
+        ]
+        for (keyPath, delta) in deltas where delta != 0 {
+            addAdditive(keyPath, from: delta, to: 0, spring)
+        }
     }
 
     func spring(position target: CGPoint, _ spring: Spring) {
@@ -107,6 +110,6 @@ extension CALayer {
         animation.isAdditive = true
         animation.fromValue = from
         animation.toValue = to
-        add(animation, forKey: nil)
+        add(animation, forKey: "\(keyPath) \(UUID().uuidString)")
     }
 }

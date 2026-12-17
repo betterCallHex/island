@@ -197,6 +197,22 @@ struct LayoutTests {
         #expect(Layout.rows(sessions, keeping: NowPlaying.id).count == Layout.maximumRows)
     }
 
+    @Test func sessionsThatAreOnlyWorkingShareOneLine() {
+        let music = Activity(id: NowPlaying.id, title: "Teardrop", wave: true, priority: 1)
+        let working = ["island", "porta-europa", "island"].enumerated().map { index, title in
+            Activity(id: "claude-\(index)", icon: "sparkle", tint: "#D97757", title: title, busy: true)
+        }
+        let done = Activity(id: "claude-9", icon: "checkmark.circle.fill", title: "notes", trailing: "Done")
+        let build = Activity(id: "build", icon: "hammer", title: "Building", progress: 0.4, busy: true)
+        let rows = Layout.rows([music] + working + [done, build], keeping: NowPlaying.id)
+        #expect(rows.map(\.id) == [NowPlaying.id, "working sparkle", "claude-9", "build"])
+        #expect(rows[1].title == "3 working")
+        #expect(rows[1].subtitle == "island, porta-europa")
+        #expect(rows[1].icon == "sparkle")
+        #expect(rows[1].busy == true)
+        #expect(Layout.rows([music, working[0], done], keeping: NowPlaying.id).map(\.id) == [NowPlaying.id, "claude-0", "claude-9"])
+    }
+
     @Test func activeScreenIsTheOneHoldingMostOfTheFrontWindow() {
         let builtIn = CGRect(x: 0, y: 0, width: 1470, height: 956)
         let external = CGRect(x: 1470, y: 0, width: 2560, height: 1440)
@@ -259,14 +275,36 @@ struct ClaudeHookTests {
         #expect(command("Stop")?["subtitle"] as? String == "")
     }
 
-    @Test func attentionAndDoneAlertButInterruptDoesNot() {
+    @Test func onlyWhatNeedsYouOpensTheIsland() {
         #expect(command("Notification", ["message": "Needs permission"])?["alert"] as? Bool == true)
-        #expect(command("Stop")?["alert"] as? Bool == true)
+        #expect(command("StopFailure")?["alert"] as? Bool == true)
+        #expect(command("StopFailure")?["trailing"] as? String == "Error")
+        #expect(command("Stop")?["alert"] == nil)
         #expect(command("Stop")?["busy"] as? Bool == false)
         #expect(command("Stop")?["trailing"] as? String == "Done")
         #expect(command("UserPromptSubmit")?["trailing"] as? String == "")
         #expect(command("Interrupt")?["alert"] == nil)
-        #expect(command("StopFailure")?["trailing"] as? String == "Error")
+    }
+
+    @Test func aPlayingTrackOutranksSessionsThatAreOnlyWorking() throws {
+        let playing = try #require(NowPlaying.activity(from: ["Player State": "Playing", "Name": "Teardrop"], player: NowPlaying.players[1]))
+        func activity(_ event: String) throws -> Activity {
+            var fields = try #require(command(event))
+            fields["op"] = nil
+            return try JSONDecoder().decode(Activity.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        var store = ActivityStore()
+        store.upsert(playing)
+        store.upsert(try activity("UserPromptSubmit"))
+        #expect(store.primary?.id == NowPlaying.id)
+        for event in ["Notification", "Stop", "StopFailure"] {
+            store.upsert(try activity(event))
+            #expect(store.primary?.id == "claude-1ece7e2b", "\(event)")
+            store.upsert(try activity("PreToolUse"))
+            #expect(store.primary?.id == NowPlaying.id, "\(event) then working")
+        }
+        store.upsert(NowPlaying.toggled(playing))
+        #expect(store.primary?.id == "claude-1ece7e2b")
     }
 
     @Test func sessionEndDismissesAndUnknownEventsAreIgnored() {
@@ -315,7 +353,7 @@ struct NowPlayingTests {
         #expect(NowPlaying.toggled(paused).ttl == 0)
     }
 
-    @Test func playingTrackBecomesALowPriorityActivity() throws {
+    @Test func playingTrackBecomesAnActivityThatSinksWhenPaused() throws {
         let activity = try #require(NowPlaying.activity(
             from: ["Player State": "Playing", "Name": "Teardrop", "Artist": "Massive Attack"],
             player: music
@@ -324,8 +362,27 @@ struct NowPlayingTests {
         #expect(activity.subtitle == "Massive Attack")
         #expect(activity.icon == "music.note")
         #expect(activity.wave == true)
-        #expect(activity.priority == -1)
+        #expect(activity.priority == NowPlaying.playingPriority)
         #expect(activity.ttl == 0)
+        #expect(NowPlaying.toggled(activity).priority == NowPlaying.pausedPriority)
+        #expect(NowPlaying.toggled(NowPlaying.toggled(activity)).priority == NowPlaying.playingPriority)
+    }
+
+    @Test func aTrackAlreadyPlayingAtLaunchIsReadFromThePlayer() throws {
+        let spotify = NowPlaying.players[1]
+        #expect(NowPlaying.stateQuery(player: spotify).contains("id of t"))
+        #expect(!NowPlaying.stateQuery(player: music).contains("id of t"))
+        let info = try #require(NowPlaying.info(fromState: "playing\nOgre Battle\nQueen\nQueen II\nspotify:track:11vl"))
+        #expect(NowPlaying.track(from: info) == "spotify:track:11vl")
+        let activity = try #require(NowPlaying.activity(from: info, player: spotify))
+        #expect(activity.title == "Ogre Battle")
+        #expect(activity.subtitle == "Queen")
+        #expect(activity.wave == true)
+        let paused = try #require(NowPlaying.info(fromState: "paused\nA\nB\nC"))
+        #expect(NowPlaying.activity(from: paused, player: music)?.wave == false)
+        let noAlbum = try #require(NowPlaying.info(fromState: "playing\nTeardrop"))
+        #expect(NowPlaying.activity(from: noAlbum, player: music)?.title == "Teardrop")
+        #expect(NowPlaying.info(fromState: "") == nil)
     }
 
     @Test func pausedTrackLingersThenStoppedTrackDismisses() {
@@ -390,6 +447,68 @@ struct LabelTests {
         return (0..<height).first { row in
             (0..<width).contains { column in pixels[(row * width + column) * 4 + 3] > 40 }
         }
+    }
+}
+
+@MainActor
+struct MotionTests {
+    let presentations: [Presentation] = [.idle, .compact, .expanded]
+
+    @Test func noSpringOvershootsItsTarget() {
+        for from in presentations {
+            for to in presentations {
+                let motion = Motion.between(from, to, config: Config())
+                for spring in [motion.shape, motion.fade, motion.conceal] {
+                    #expect(spring.damping >= 1, "\(from) to \(to)")
+                }
+            }
+        }
+    }
+
+    @Test func contentCrossfadesWithoutBlurOrScale() {
+        let view = IslandView(frame: CGRect(x: 0, y: 0, width: 600, height: 300))
+        let layout = Layout(notch: Notch(width: 179, height: 32, isHardware: true, menuBarHeight: 32), config: Config())
+        let activities = [Activity(id: "a", title: "island", busy: true), Activity(id: "b", title: "Teardrop", wave: true)]
+        for (from, to) in [(Presentation.idle, Presentation.compact), (.compact, .expanded), (.expanded, .compact)] {
+            view.render(
+                IslandState(presentation: to, activities: activities),
+                layout: layout,
+                motion: Motion.between(from, to, config: Config())
+            )
+        }
+        var layers = [view.layer!]
+        while let layer = layers.popLast() {
+            #expect(layer.filters == nil)
+            #expect(!(layer.animationKeys() ?? []).contains("transform.scale"))
+            layers += layer.sublayers ?? []
+        }
+    }
+
+    /// Core Animation standardizes a rect with a negative size, so an additive delta from a
+    /// small rect to a larger one would start the shape far too big, its content pushed down.
+    @Test func growingStartsFromTheShapeOnScreen() {
+        let layer = CALayer()
+        let small = CGRect(x: -140, y: 0, width: 280, height: 32)
+        let large = CGRect(x: -186, y: 0, width: 372, height: 213)
+        layer.bounds = small
+        layer.spring(bounds: large, Spring(response: 0.4, damping: 1))
+        var start = layer.bounds
+        for key in layer.animationKeys() ?? [] {
+            let animation = layer.animation(forKey: key) as! CABasicAnimation
+            #expect(animation.isAdditive)
+            guard let delta = (animation.fromValue as? NSNumber)?.doubleValue else {
+                Issue.record("\(animation.keyPath ?? "") animates \(String(describing: animation.fromValue))")
+                continue
+            }
+            switch animation.keyPath {
+            case "bounds.origin.x": start.origin.x += delta
+            case "bounds.origin.y": start.origin.y += delta
+            case "bounds.size.width": start.size.width += delta
+            case "bounds.size.height": start.size.height += delta
+            default: Issue.record("unexpected \(animation.keyPath ?? "")")
+            }
+        }
+        #expect(start == small)
     }
 }
 

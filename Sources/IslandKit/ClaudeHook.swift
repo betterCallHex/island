@@ -40,22 +40,23 @@ enum ClaudeHook {
         return URL(fileURLWithPath: directory).lastPathComponent
     }
 
-    /// Only a session waiting on you carries a message; the rest say all they need with the
-    /// icon, the spinner and the trailing word.
+    /// A working session ranks below a playing track, a finished one takes the front for its few
+    /// seconds, and only one that needs you opens the island and carries a message; the rest say
+    /// all they need with the icon, the spinner and the trailing word.
     private static func presentation(of event: String, payload: [String: Any]) -> [String: Any]? {
-        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "trailing": "", "subtitle": "", "busy": true, "ttl": workingLinger]
+        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "trailing": "", "subtitle": "", "busy": true, "priority": 0, "ttl": workingLinger]
         switch event {
         case "UserPromptSubmit", "PreToolUse":
             return working
         case "Notification":
             let message = payload["message"] as? String ?? "Needs your attention"
-            return ["icon": "hand.raised.fill", "tint": "orange", "trailing": "", "subtitle": message, "busy": false, "alert": true, "ttl": 1800]
+            return ["icon": "hand.raised.fill", "tint": "orange", "trailing": "", "subtitle": message, "busy": false, "priority": 2, "alert": true, "ttl": 1800]
         case "Stop":
-            return ["icon": "checkmark.circle.fill", "tint": "green", "trailing": "Done", "subtitle": "", "busy": false, "alert": true, "ttl": 6]
+            return ["icon": "checkmark.circle.fill", "tint": "green", "trailing": "Done", "subtitle": "", "busy": false, "priority": 2, "ttl": 6]
         case "StopFailure":
-            return ["icon": "xmark.octagon.fill", "tint": "red", "trailing": "Error", "subtitle": "", "busy": false, "alert": true, "ttl": 10]
+            return ["icon": "xmark.octagon.fill", "tint": "red", "trailing": "Error", "subtitle": "", "busy": false, "priority": 2, "alert": true, "ttl": 10]
         case "Interrupt":
-            return ["icon": "stop.circle.fill", "tint": "gray", "trailing": "Stopped", "subtitle": "", "busy": false, "ttl": 4]
+            return ["icon": "stop.circle.fill", "tint": "gray", "trailing": "Stopped", "subtitle": "", "busy": false, "priority": 0, "ttl": 4]
         default:
             return nil
         }

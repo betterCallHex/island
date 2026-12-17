@@ -1,9 +1,10 @@
 import AppKit
 
 /// Music and Spotify announce every play, pause and track change with a distributed
-/// notification, so the playing track costs nothing while idle. The notification carries the
-/// title and artist; the album art is asked of the player once per track through `osascript`,
-/// off the main thread.
+/// notification, so the playing track costs nothing while idle. A player already running at
+/// launch is asked once for its track, since it announces nothing until the next change. The
+/// notification carries the title and artist; the album art is asked of the player once per
+/// track through `osascript`, off the main thread.
 @MainActor
 final class NowPlaying {
     struct Player: Sendable {
@@ -18,6 +19,10 @@ final class NowPlaying {
 
     nonisolated static let id = "now-playing"
     nonisolated static let pausedLinger = 300.0
+    /// A playing track holds the island over sessions that are only working; a paused one
+    /// sinks below everything.
+    nonisolated static let playingPriority = 1
+    nonisolated static let pausedPriority = -1
     nonisolated static let players = [
         Player(
             notification: "com.apple.Music.playerInfo",
@@ -67,6 +72,12 @@ final class NowPlaying {
                 }
             }
         }
+        for player in Self.players where !NSRunningApplication.runningApplications(withBundleIdentifier: player.bundleIdentifier).isEmpty {
+            Self.run(Self.stateQuery(player: player)) { [weak self] reply in
+                guard let self, self.shown == nil, let info = reply.flatMap(Self.info(fromState:)) else { return }
+                self.received(Self.activity(from: info, player: player), track: Self.track(from: info), player: player)
+            }
+        }
     }
 
     func stop() {
@@ -107,6 +118,7 @@ final class NowPlaying {
         var toggled = activity
         let playing = activity.wave != true
         toggled.wave = playing
+        toggled.priority = playing ? playingPriority : pausedPriority
         toggled.ttl = playing ? 0 : pausedLinger
         return toggled
     }
@@ -209,6 +221,29 @@ final class NowPlaying {
         return lines.joined(separator: "\n")
     }
 
+    /// One AppleScript that prints the player's state and current track, one per line, in the
+    /// fields its notification carries.
+    nonisolated static func stateQuery(player: Player) -> String {
+        let id = player.name == "Spotify" ? " & linefeed & (id of t)" : ""
+        return """
+            tell application "\(player.name)"
+            if player state is stopped then return ""
+            set t to current track
+            return (player state as string) & linefeed & (name of t) & linefeed & (artist of t) & linefeed & (album of t)\(id)
+            end tell
+            """
+    }
+
+    /// The reply arrives trimmed, so trailing fields left empty (an album, an artist) are missing.
+    nonisolated static func info(fromState reply: String) -> [AnyHashable: Any]? {
+        let lines = reply.components(separatedBy: "\n")
+        guard lines.count >= 2 else { return nil }
+        let keys = ["Player State", "Name", "Artist", "Album", "Track ID"]
+        var info = Dictionary(uniqueKeysWithValues: zip(keys, lines).map { (AnyHashable($0), $1 as Any) })
+        info["Player State"] = lines[0].capitalized
+        return info
+    }
+
     nonisolated static func answer(_ reply: String) -> (wroteArt: Bool, artURL: URL?) {
         let url = URL(string: reply).flatMap { $0.scheme == "https" ? $0 : nil }
         return (reply == "written", url)
@@ -226,7 +261,7 @@ final class NowPlaying {
             title: song,
             subtitle: info["Artist"] as? String ?? "",
             wave: isPlaying,
-            priority: -1,
+            priority: isPlaying ? playingPriority : pausedPriority,
             ttl: isPlaying ? 0 : pausedLinger,
             open: player.app
         )

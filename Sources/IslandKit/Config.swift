@@ -7,10 +7,11 @@ struct Config: Codable, Equatable {
     var compactRadius: CGFloat?
     /// Concentric with the art's corners inside the margin; clamped to half the island's height.
     var expandedRadius: CGFloat = 20
-    var expandResponse = 0.42
-    var expandDamping = 0.74
-    var collapseResponse = 0.36
-    var collapseDamping = 0.9
+    /// Critically damped: a hover carries no momentum, so nothing it opens should bounce.
+    var expandResponse = 0.4
+    var expandDamping = 1.0
+    var collapseResponse = 0.35
+    var collapseDamping = 1.0
     var hoverToExpand = true
     var hoverDelay = 0.1
     var alertDuration = 3.0

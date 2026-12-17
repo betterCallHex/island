@@ -147,15 +147,39 @@ struct Layout: Equatable {
     }
 
     /// The activities the expanded list has room for, front first. The one `kept` (Now Playing,
-    /// at the lowest priority) takes the last line rather than fall off a full list with its
-    /// controls.
+    /// last once paused) takes the last line rather than fall off a full list with its controls.
     static func rows(_ activities: [Activity], keeping kept: String?) -> [Activity] {
-        var shown = Array(activities.prefix(maximumRows))
+        let lines = folded(activities)
+        var shown = Array(lines.prefix(maximumRows))
         guard let kept, shown.count == maximumRows, !shown.contains(where: { $0.id == kept }),
-              let activity = activities.first(where: { $0.id == kept })
+              let activity = lines.first(where: { $0.id == kept })
         else { return shown }
         shown[shown.count - 1] = activity
         return shown
+    }
+
+    /// Activities that only spin (busy, no progress) under the same icon, such as several
+    /// Claude sessions at work, share one line where the first of them stood: how many are
+    /// working, then their names, dimmed.
+    private static func folded(_ activities: [Activity]) -> [Activity] {
+        let spinning = { (activity: Activity) in activity.busy == true && activity.progress == nil }
+        return activities.compactMap { activity in
+            guard spinning(activity) else { return activity }
+            let group = activities.filter { spinning($0) && $0.icon == activity.icon }
+            guard group.count > 1 else { return activity }
+            guard group[0].id == activity.id else { return nil }
+            let names = group.compactMap(\.title).reduce(into: [String]()) { names, name in
+                if !names.contains(name) { names.append(name) }
+            }
+            return Activity(
+                id: "working \(activity.icon ?? "")",
+                icon: activity.icon,
+                tint: activity.tint,
+                title: "\(group.count) working",
+                subtitle: names.joined(separator: ", "),
+                busy: true
+            )
+        }
     }
 
     /// `island` is the shape on screen now, in the same top-down coordinates as `point`. A

@@ -10,7 +10,6 @@ struct IslandState {
 @MainActor
 final class IslandView: NSView {
     private static let earRadius: CGFloat = 6
-    private static let hiddenBlur: CGFloat = 8
 
     var onHover: (HoverZone?) -> Void = { _ in }
     var onClick: (String?) -> Void = { _ in }
@@ -40,7 +39,6 @@ final class IslandView: NSView {
         super.init(frame: frame)
         layer = CALayer()
         wantsLayer = true
-        layerUsesCoreImageFilters = true
         canvas.isGeometryFlipped = true
         layer?.addSublayer(canvas)
         buildLayers(in: canvas)
@@ -145,8 +143,8 @@ final class IslandView: NSView {
         shapeIsland(outline, anchor: anchor, layout: layout, presentation: state.presentation, motion: motion)
         paintKeylines(front, visible: state.presentation == .expanded)
         compact.layout(compactFrame, motion: motion)
-        reveal(compact.group, state.presentation == .compact, hiddenScale: 1.2, motion: motion)
-        reveal(expanded.group, state.presentation == .expanded, hiddenScale: 0.85, motion: motion)
+        reveal(compact.group, state.presentation == .compact, motion: motion)
+        reveal(expanded.group, state.presentation == .expanded, motion: motion)
         CATransaction.commit()
         settle(after: motion.settlingDuration)
 
@@ -264,9 +262,9 @@ final class IslandView: NSView {
         return NSColor.tint(activity.tint).withAlphaComponent(0.38).cgColor
     }
 
-    /// Runs once the springs of the last render have come to rest: hides what is invisible and
-    /// drops the blur filters, so a settled island composites as plain layers and a spinner or
-    /// waveform in it never runs through Core Image. Each new render reschedules it.
+    /// Runs once the springs of the last render have come to rest and hides what is invisible,
+    /// so a spinner or waveform in a hidden group stops costing the render server. Each new
+    /// render reschedules it.
     private func settle(after delay: Double) {
         settling?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -285,24 +283,16 @@ final class IslandView: NSView {
             }
         }
         for group in [compact.group, expanded.group] {
-            group.filters = nil
             group.isHidden = group.opacity == 0
         }
         CATransaction.commit()
     }
 
-    private func reveal(_ group: CALayer, _ visible: Bool, hiddenScale: CGFloat, motion: Motion) {
-        let target: Float = visible ? 1 : 0
+    private func reveal(_ group: CALayer, _ visible: Bool, motion: Motion) {
         if visible {
             group.isHidden = false
         }
-        if motion.effects, group.filters == nil, group.opacity != target {
-            group.filters = [Self.blurFilter(radius: visible ? Self.hiddenBlur : 0)]
-        }
-        group.spring(opacity: target, visible ? motion.fade : motion.conceal)
-        group.spring("transform.scale", to: visible || !motion.effects ? 1 : hiddenScale, motion.shape)
-        guard group.filters != nil else { return }
-        group.spring("filters.blur.inputRadius", to: visible ? 0 : Self.hiddenBlur, visible ? motion.fade : motion.conceal)
+        group.spring(opacity: visible ? 1 : 0, visible ? motion.fade : motion.conceal)
     }
 
     private func flipped(_ rect: CGRect) -> CGRect {
@@ -311,13 +301,6 @@ final class IslandView: NSView {
 
     private func flipped(_ point: CGPoint) -> CGPoint {
         CGPoint(x: point.x, y: bounds.height - point.y)
-    }
-
-    private static func blurFilter(radius: CGFloat) -> CIFilter {
-        let filter = CIFilter(name: "CIGaussianBlur")!
-        filter.name = "blur"
-        filter.setValue(radius, forKey: kCIInputRadiusKey)
-        return filter
     }
 
     /// The concave flare joining the island to the bezel.
