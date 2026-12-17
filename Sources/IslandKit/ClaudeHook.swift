@@ -52,7 +52,7 @@ enum ClaudeHook {
     }
 
     private static func presentation(of event: String, payload: [String: Any]) -> [String: Any]? {
-        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "busy": true, "ttl": workingLinger]
+        let working: [String: Any] = ["icon": "sparkle", "tint": "#D97757", "trailing": "", "busy": true, "ttl": workingLinger]
         switch event {
         case "UserPromptSubmit":
             return working.merging(["subtitle": "Thinking…"]) { $1 }
@@ -60,13 +60,13 @@ enum ClaudeHook {
             return working.merging(["subtitle": toolSummary(payload)]) { $1 }
         case "Notification":
             let message = payload["message"] as? String ?? "Needs your attention"
-            return ["icon": "hand.raised.fill", "tint": "orange", "subtitle": message, "busy": false, "alert": true, "ttl": 1800]
+            return ["icon": "hand.raised.fill", "tint": "orange", "trailing": "", "subtitle": message, "busy": false, "alert": true, "ttl": 1800]
         case "Stop":
-            return ["icon": "checkmark.circle.fill", "tint": "green", "subtitle": "Done", "busy": false, "alert": true, "ttl": 6]
+            return ["icon": "checkmark.circle.fill", "tint": "green", "trailing": "Done", "subtitle": "Done", "busy": false, "alert": true, "ttl": 6]
         case "StopFailure":
-            return ["icon": "xmark.octagon.fill", "tint": "red", "subtitle": "Stopped on an error", "busy": false, "alert": true, "ttl": 10]
+            return ["icon": "xmark.octagon.fill", "tint": "red", "trailing": "Error", "subtitle": "Stopped on an error", "busy": false, "alert": true, "ttl": 10]
         case "Interrupt":
-            return ["icon": "stop.circle.fill", "tint": "gray", "subtitle": "Interrupted", "busy": false, "ttl": 4]
+            return ["icon": "stop.circle.fill", "tint": "gray", "trailing": "", "subtitle": "Interrupted", "busy": false, "ttl": 4]
         default:
             return nil
         }

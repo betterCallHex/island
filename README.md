@@ -29,21 +29,23 @@ island show id=build progress=1 trailing=Done ttl=3 alert=true
 island help
 ```
 
-The presentations follow iOS Live Activities:
+The presentations follow the iOS Dynamic Island, with sizes measured from it and scaled from its 37 pt camera to the notch:
 
-- **Compact**: the island grows out of the notch, icon on the left, text, progress ring or spinner on the right.
-- **Minimal**: a second activity splits off as a detached bubble.
-- **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`.
+- **Compact**: one activity grows the island into a capsule around the notch. The icon sits in the leading end, concentric with its curve; the trailing end holds text, a progress ring, a spinner, or a Now Playing waveform. Both sides are as wide as the wider one needs, snug against the notch.
+- **Minimal**: with two activities, the one in front shrinks to its icon, attached to the leading side of the notch, and the other is pulled out into a detached circle (an oval for a waveform) on the trailing side.
+- **Expanded**: on hover, on click, for 3 s on `alert=true`, or pinned with `island expand`. Laid out point for point like the iOS 26 Now Playing island: art or icon on the left, title and subtitle just under the notch, the value, waveform or spinner on the right, then a scrubber with the elapsed and remaining times when the activity has `elapsed` and `duration`, and a progress bar or, for Now Playing, previous / play-pause / next.
+
+On a dark menu bar a thin key line, tinted like the activity, outlines the island as it does on iOS. Content leaves faster than it arrives, blurring and scaling with the shape's spring; once the springs settle the blur filters come off and hidden content leaves the render tree.
 
 An alert brings its activity to the front, so the island expands on the activity that needs you. The island follows the display of the frontmost window; on a display without a notch it floats as a capsule below the top edge. The island never blocks the menu bar: when the pointer reaches the menus or status items it covers, it pulls back into the notch and returns once the pointer leaves. Hovering the notch itself expands it. `"showSecondary": false` hides the bubble altogether.
 
 ## Now Playing
 
-Music and Spotify announce every track change with a system notification, so Island shows the playing track at no cost while idle. It sits behind your other activities (priority -1), shows a pause icon for 5 minutes after you pause, and a click opens the player. `"nowPlaying": false` turns it off.
+Music and Spotify announce every play, pause and track change with a system notification, so Island shows the playing track at no cost while idle: the album art and a moving waveform in the art's most vivid color, which holds still when you pause and goes 5 minutes later. It sits behind your other activities (priority -1). Expanded, it shows the scrubber with elapsed and remaining times and offers previous, play/pause and next. The notification carries no art, so Island asks the player for it once per track (Spotify gives a URL, fetched once); the first time, macOS asks whether Island may control the player. The times and the scrubber run in the render server, so a playing track costs Island nothing per second. A click elsewhere opens the player. `"nowPlaying": false` turns it off.
 
 ## Claude Code
 
-`island claude` reads a Claude Code hook's JSON on stdin and shows the session as a live activity: a spinner with the tool and what it touches while Claude works, an alert when it needs you, a check when it is done. The activity names the repository, worktrees included, and disappears when the Claude process exits, so a crashed or killed session never leaves a spinner behind. It always exits 0 and prints nothing, so a closed Island costs the hook nothing but its 12 ms start.
+`island claude` reads a Claude Code hook's JSON on stdin and shows the session as a live activity: a spinner with the tool and what it touches while Claude works, an alert when it needs you, a check and "Done" when it is done. The activity names the repository, worktrees included, and disappears when the Claude process exits, so a crashed or killed session never leaves a spinner behind. It always exits 0 and prints nothing, so a closed Island costs the hook nothing but its 12 ms start.
 
 ```json
 {

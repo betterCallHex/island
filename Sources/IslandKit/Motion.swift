@@ -12,12 +12,22 @@ struct Spring {
         animation.duration = animation.settlingDuration
         return animation
     }
+
+    var settlingDuration: Double { animation("opacity").settlingDuration }
 }
 
 struct Motion {
     var shape: Spring
     var fade: Spring
     var effects: Bool
+
+    /// Outgoing content leaves faster than incoming content arrives, so the two never read as
+    /// a double exposure while the shape morphs.
+    var conceal: Spring { effects ? Spring(response: 0.16, damping: 1) : fade }
+
+    var settlingDuration: Double {
+        max(shape.settlingDuration, fade.settlingDuration, conceal.settlingDuration)
+    }
 
     static let reduced = Motion(
         shape: Spring(response: 0.25, damping: 1),

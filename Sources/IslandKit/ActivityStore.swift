@@ -1,10 +1,22 @@
+import Foundation
+
 struct ActivityStore {
     private(set) var activities: [Activity] = []
 
     var primary: Activity? { activities.first }
     var secondary: Activity? { activities.dropFirst().first }
 
-    mutating func upsert(_ change: Activity) {
+    /// Stamps a new `elapsed` with `now`, and when a change only starts or stops the clock
+    /// (`wave`), first settles the position reached so far, so a paused item holds its place.
+    mutating func upsert(_ change: Activity, now: Double = ProcessInfo.processInfo.systemUptime) {
+        var change = change
+        let current = activities.first { $0.id == change.id }
+        if change.elapsed != nil {
+            change.elapsedAt = now
+        } else if let current, let wave = change.wave, wave != current.wave, let position = current.position(at: now) {
+            change.elapsed = position
+            change.elapsedAt = now
+        }
         guard let index = activities.firstIndex(where: { $0.id == change.id }) else {
             insert(change)
             return

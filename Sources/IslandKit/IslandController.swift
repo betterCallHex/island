@@ -26,6 +26,8 @@ final class IslandController {
         panel.contentView = view
         view.onHover = { [weak self] zone in self?.hoverChanged(zone) }
         view.onClick = { [weak self] in self?.clicked() }
+        view.onControl = { [weak self] control in self?.nowPlaying?.send(control) }
+        view.onAppearance = { [weak self] in self?.render() }
         nowPlaying = NowPlaying { [weak self] activity in self?.nowPlayingChanged(activity) }
     }
 
@@ -173,9 +175,16 @@ final class IslandController {
         return Reply()
     }
 
+    private var secondary: Activity? {
+        config.showSecondary ? store.secondary : nil
+    }
+
+    /// As on iOS: one activity is compact, two split into a minimal presentation attached to
+    /// the island and a detached bubble, and touching either expands the one in front.
     private var presentation: Presentation {
         guard store.primary != nil, !isYielding else { return .idle }
-        return isHovering || isAlerting || isPinned ? .expanded : .compact
+        if isHovering || isAlerting || isPinned { return .expanded }
+        return secondary == nil ? .compact : .minimal
     }
 
     private func render() {
@@ -189,7 +198,8 @@ final class IslandController {
             IslandState(
                 presentation: next,
                 primary: store.primary,
-                secondary: config.showSecondary ? store.secondary : nil
+                secondary: secondary,
+                controls: store.primary?.id == NowPlaying.id
             ),
             layout: layout,
             motion: motion

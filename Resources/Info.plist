@@ -16,6 +16,8 @@
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Island sends play, pause and skip to Music or Spotify when you use the controls in the expanded Now Playing island.</string>
     <key>LSUIElement</key>
     <true/>
 </dict>
